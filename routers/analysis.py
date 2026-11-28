@@ -5392,15 +5392,33 @@ async def get_draft_for(req: UserRequest):
             if pos == "QB" and superflex: score += 1.0
             if pos == "TE" and te_prem: score += 0.5
             why = []
-            if aging:
-                why.append(", ".join(f"{x['name'].split(' ')[-1]} {x['age']}" for x in aging[:2]) + (" past cliff" if any(x["age"] >= cliff for x in aging) else " near cliff"))
+            n_past = sum(1 for x in aging if x["age"] >= cliff)
+            n_near = len(aging) - n_past
+            if n_past:
+                why.append(f"{n_past} starter{'s' if n_past > 1 else ''} past cliff")
+            if n_near:
+                why.append(f"{n_near} near cliff")
             why.append(f"{len(young)} age 24 or under")
             if core_pos:
                 why.append(f"starters avg {round(sum(x['age'] for x in core_pos) / len(core_pos), 1)}")
             if pos == "QB" and superflex: why.append("superflex")
             if pos == "TE" and te_prem: why.append("TE premium")
+            core_ids = {x["id"] for x in core_pos}
+            ids = {id(p): pid for pid, p in ((str(x), players_db.get(str(x))) for x in (my.get("players") or [])) if p}
+            taxi_ids = {str(x) for x in (my.get("taxi") or [])}
+            ir_ids = {str(x) for x in (my.get("reserve") or [])}
+            plist = []
+            for p in have:
+                pid = ids.get(id(p), "")
+                age = p.get("age")
+                tag = ("past" if age and age >= cliff else "near" if age and age >= cliff - 1
+                       else "young" if age and age <= 24 else "")
+                plist.append({"id": pid, "name": player_name(p) or pid, "age": age, "team": p.get("team") or "FA",
+                              "starter": pid in core_ids, "taxi": pid in taxi_ids, "ir": pid in ir_ids, "tag": tag,
+                              "proj": round(proj_map.get(pid, 0), 1)})
+            plist.sort(key=lambda x: (not x["starter"], -x["proj"], x["age"] or 99))
             rows.append({"position": pos, "score": round(score, 2), "starters": round(demand, 1), "rostered": len(have),
-                         "young": len(young), "aging": len(aging), "why": " · ".join(why)})
+                         "young": len(young), "aging": len(aging), "why": " · ".join(why), "players": plist})
         rows.sort(key=lambda x: -x["score"])
         for i, r in enumerate(rows):
             r["grade"] = "Target" if i < 2 and r["score"] >= 1.5 else "Depth" if r["score"] >= 0.5 else "Set"
@@ -5496,16 +5514,24 @@ async def get_on_the_clock(req: UserRequest):
 
 async def _rookie_drafts(leagues):
     """Completed rookie drafts in the given leagues (the league-year's own draft, mostly first-year players).
-    Returns [(league, draft, picks)]."""
-    lists = await asyncio.gather(*[get_drafts(lg["league_id"]) for lg in leagues])
-    cands = [(lg, d) for lg, ds in zip(leagues, lists) for d in (ds or []) if d.get("status") == "complete"]
-    picks = await asyncio.gather(*[get_draft_picks(d["draft_id"]) for _, d in cands])
+    Returns [(league, draft, picks)]. Bad or odd draft data is skipped, never fatal."""
+    lists = await asyncio.gather(*[get_drafts(lg["league_id"]) for lg in leagues], return_exceptions=True)
+    cands = []
+    for lg, ds in zip(leagues, lists):
+        if not isinstance(ds, list):
+            continue
+        for d in ds:
+            if isinstance(d, dict) and d.get("status") == "complete" and d.get("draft_id"):
+                cands.append((lg, d))
+    picks = await asyncio.gather(*[get_draft_picks(d["draft_id"]) for _, d in cands], return_exceptions=True)
     out = []
     for (lg, d), pk in zip(cands, picks):
-        pk = pk or []
+        if not isinstance(pk, list):
+            continue
+        pk = [p for p in pk if isinstance(p, dict)]
         if not pk:
             continue
-        rookies = sum(1 for p in pk if str((p.get("metadata") or {}).get("years_exp", "")) == "0")
+        rookies = sum(1 for p in pk if str((p.get("metadata") or {}).get("years_exp", "")).strip() in ("0", "0.0"))
         if rookies / len(pk) >= 0.6:
             out.append((lg, d, pk))
     return out
@@ -5513,7 +5539,10 @@ async def _rookie_drafts(leagues):
 
 def _norm_pick(p, teams):
     """Pick as a decimal round (1.00 = first pick) so leagues of different sizes compare."""
-    n = (p.get("pick_no") or 1) - 1
+    try:
+        n = int(p.get("pick_no") or 1) - 1
+    except Exception:
+        n = 0
     return n / max(teams, 1)
 
 
@@ -5560,6 +5589,18 @@ async def get_rookie_exposure(req: UserRequest):
 
 @router.post("/analysis/draft-recap")
 async def get_draft_recap(req: UserRequest):
+    """Wrapper: any unexpected failure comes back as a readable message on screen instead of a bare 500."""
+    try:
+        return await _draft_recap(req)
+    except HTTPException:
+        raise
+    except Exception as ex:
+        import traceback; traceback.print_exc()
+        return {"summary": {"drafts": 0, "picks": 0, "values": 0, "reaches": 0, "net": 0}, "results": [],
+                "errors": [f"{type(ex).__name__}: {ex}"], "note": "Draft Recap hit an error — the message above helps fix it."}
+
+
+async def _draft_recap(req: UserRequest):
     """Your picks in each completed rookie draft, compared with where the same player went across all your
     leagues' rookie drafts (your-league ADP, scaled to 12 teams). Positive = value, negative = reach."""
     user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
@@ -5569,45 +5610,53 @@ async def get_draft_recap(req: UserRequest):
     # where each player went everywhere (decimal rounds)
     spots = {}
     for (lg, d, pk) in drafts:
-        teams = int((d.get("settings") or {}).get("teams") or 12)
+        try:
+            teams = int(float((d.get("settings") or {}).get("teams") or 12))
+        except Exception:
+            teams = 12
         for p in pk:
             if p.get("player_id"):
                 spots.setdefault(str(p["player_id"]), []).append(_norm_pick(p, teams))
     results, all_deltas = [], []
+    errors = []
     for (lg, d, pk), (rosters, league_users) in zip(drafts, rosters_all):
-        my = next((r for r in rosters if r.get("owner_id") == user_id), None)
-        if not my:
-            continue
-        teams = int((d.get("settings") or {}).get("teams") or 12)
-        mine = []
-        for p in sorted(pk, key=lambda x: x.get("pick_no") or 0):
-            if p.get("roster_id") != my["roster_id"] and p.get("picked_by") != user_id:
-                continue
-            pid = str(p.get("player_id") or "")
-            pl = players_db.get(pid) or {}
-            md = p.get("metadata") or {}
-            here = _norm_pick(p, teams)
-            sp = spots.get(pid, [])
-            others = len(sp) - 1
-            avg = sum(sp) / len(sp) if sp else here
-            delta = round((here - avg) * 12, 1) if others >= 1 else None   # + = taken later than usual (value)
-            if delta is not None:
-                all_deltas.append(delta)
-            mine.append({"pick": f"{p.get('round')}.{((p.get('pick_no') or 1) - 1) % teams + 1:02d}",
-                         "name": player_name(pl) or f"{md.get('first_name', '')} {md.get('last_name', '')}".strip() or pid,
-                         "position": pl.get("position") or md.get("position") or "", "team": pl.get("team") or md.get("team") or "",
-                         "adp": _label12(avg) if others >= 1 else None, "samples": len(sp), "delta": delta,
-                         "verdict": None if delta is None else "Value" if delta >= 3 else "Reach" if delta <= -3 else "On par"})
-        if not mine:
-            continue
-        ds = [m["delta"] for m in mine if m["delta"] is not None]
-        results.append({"league": lg["name"], "team": _team_name(my, league_users, user.get("display_name", "")), "season": d.get("season"),
-                        "teams": teams, "picks": mine, "net": round(sum(ds), 1) if ds else None,
-                        "values": sum(1 for m in mine if m["verdict"] == "Value"),
-                        "reaches": sum(1 for m in mine if m["verdict"] == "Reach")})
+      try:
+          my = next((r for r in rosters if r.get("owner_id") == user_id), None)
+          if not my:
+              continue
+          teams = int(float((d.get("settings") or {}).get("teams") or 12))
+          mine = []
+          for p in sorted(pk, key=lambda x: x.get("pick_no") or 0):
+              if p.get("roster_id") != my["roster_id"] and p.get("picked_by") != user_id:
+                  continue
+              pid = str(p.get("player_id") or "")
+              pl = players_db.get(pid) or {}
+              md = p.get("metadata") or {}
+              here = _norm_pick(p, teams)
+              sp = spots.get(pid, [])
+              others = len(sp) - 1
+              avg = sum(sp) / len(sp) if sp else here
+              delta = round((here - avg) * 12, 1) if others >= 1 else None   # + = taken later than usual (value)
+              if delta is not None:
+                  all_deltas.append(delta)
+              mine.append({"pick": f"{p.get('round')}.{((p.get('pick_no') or 1) - 1) % teams + 1:02d}",
+                           "name": player_name(pl) or f"{md.get('first_name', '')} {md.get('last_name', '')}".strip() or pid,
+                           "position": pl.get("position") or md.get("position") or "", "team": pl.get("team") or md.get("team") or "",
+                           "adp": _label12(avg) if others >= 1 else None, "samples": len(sp), "delta": delta,
+                           "verdict": None if delta is None else "Value" if delta >= 3 else "Reach" if delta <= -3 else "On par"})
+          if not mine:
+              continue
+          ds = [m["delta"] for m in mine if m["delta"] is not None]
+          results.append({"league": lg["name"], "team": _team_name(my, league_users, user.get("display_name", "")), "season": d.get("season"),
+                          "teams": teams, "picks": mine, "net": round(sum(ds), 1) if ds else None,
+                          "values": sum(1 for m in mine if m["verdict"] == "Value"),
+                          "reaches": sum(1 for m in mine if m["verdict"] == "Reach")})
+      except Exception as ex:   # one odd draft shouldn't sink the whole screen
+        import traceback; traceback.print_exc()
+        errors.append(f"{lg.get('name')}: {type(ex).__name__}: {ex}")
     return {"summary": {"drafts": len(results), "picks": sum(len(r["picks"]) for r in results),
                         "values": sum(r["values"] for r in results), "reaches": sum(r["reaches"] for r in results),
                         "net": round(sum(all_deltas), 1) if all_deltas else 0},
-            "results": results,
+            "results": results, "errors": errors,
             "note": "Your-league ADP = average spot each player went across your leagues' completed rookie drafts, scaled "
                     "to 12 teams. +/− = picks later/earlier than that average; ±3 picks or more counts as Value/Reach."}

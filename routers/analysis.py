@@ -5730,6 +5730,13 @@ async def get_draft_prep(req: UserRequest):
             picks.append({"round": rnd, "label": label or f"Rd {rnd}", "overall": overall, "set": label is not None,
                           "from": None if orig == me else tname.get(orig, f"Team {orig}")})
         picks.sort(key=lambda x: (x["round"], x["overall"] or 999))
+        # the two drafts after that (no order yet): rounds only
+        later = []
+        for yr in (str(int(year) + 1), str(int(year) + 2)):
+            pl = [{"round": pk["round"], "label": f"Rd {pk['round']}",
+                   "from": None if pk["original_roster"] == me else tname.get(pk["original_roster"], f"Team {pk['original_roster']}")}
+                  for pk in _picks_held(me, rosters, traded, yr, rounds)]
+            later.append({"year": yr, "picks": pl})
         counts["picks"] += len(picks)
         counts["firsts"] += sum(1 for x in picks if x["round"] == 1)
         if not picks:
@@ -5738,6 +5745,14 @@ async def get_draft_prep(req: UserRequest):
         slots = [x for x in (lg.get("roster_positions") or []) if x not in ("BN", "IR", "TAXI")]
         superflex = "SUPER_FLEX" in slots
         roster = [players_db[str(x)] for x in (my.get("players") or []) if str(x) in players_db]
+        ids = [str(x) for x in (my.get("players") or []) if str(x) in players_db]
+        starters = {str(x) for x in (my.get("starters") or [])}
+        taxi_ids = {str(x) for x in (my.get("taxi") or [])}
+        ir_ids = {str(x) for x in (my.get("reserve") or [])}
+
+        def short(p):
+            f, l = (p.get("first_name") or "").strip(), (p.get("last_name") or "").strip()
+            return f"{f[:1]}. {l}" if f and l else (f or l)
         depth = []
         for pos in [x for x in ("QB", "RB", "WR", "TE") if x in league_positions(lg)]:
             demand = sum(1 for x in slots if x == pos) + sum(0.5 for x in slots if x != pos and pos in SLOT_ELIGIBILITY.get(x, []) and len(SLOT_ELIGIBILITY.get(x, [])) > 1)
@@ -5745,14 +5760,25 @@ async def get_draft_prep(req: UserRequest):
             want = demand + (2 if pos == "QB" and superflex else 1)       # starters + normal depth
             diff = round(have - want, 1)
             status = "deep" if diff >= 2 else "thin" if diff <= -1 else "ok"
+            cliff = CLIFF.get(pos, 30)
+            names = []
+            for pid in ids:
+                p = players_db[pid]
+                if p.get("position") != pos:
+                    continue
+                age = p.get("age")
+                names.append({"id": pid, "name": short(p), "age": age, "starter": pid in starters,
+                              "taxi": pid in taxi_ids, "ir": pid in ir_ids,
+                              "tag": "past" if age and age >= cliff else "near" if age and age >= cliff - 1 else "young" if age and age <= 24 else ""})
+            names.sort(key=lambda x: (not x["starter"], x["taxi"] or x["ir"], x["age"] or 99))
             depth.append({"position": pos, "have": have, "start": round(demand, 1), "want": round(want, 1),
-                          "diff": diff, "status": status})
+                          "diff": diff, "status": status, "players": names})
         deep = [x["position"] for x in depth if x["status"] == "deep"]
         thin = [x["position"] for x in depth if x["status"] == "thin"]
         results.append({"order": order, "league": lg["name"], "team": tname.get(me), "draft_year": year,
                         "draft_status": d.get("status") or "not created", "start_time": start, "days": days,
                         "draft_type": typ if d else None, "rounds": rounds, "order_set": bool(sm),
-                        "picks": picks, "firsts": sum(1 for x in picks if x["round"] == 1),
+                        "picks": picks, "firsts": sum(1 for x in picks if x["round"] == 1), "later": later,
                         "depth": depth, "deep": deep, "thin": thin,
                         "skip": deep, "advice": (f"Deep at {', '.join(deep)} — don't spend early picks there" if deep else "")
                                                 + ("; " if deep and thin else "") + (f"thin at {', '.join(thin)}" if thin else "")})

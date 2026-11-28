@@ -5683,6 +5683,10 @@ async def get_draft_prep(req: UserRequest):
     for k, det in zip(list(upcoming), details):
         if det:
             upcoming[k] = {**upcoming[k], **det}
+    # picks already made in drafts that have started (for the "drafted" row)
+    started = [k for k, d in upcoming.items() if d.get("status") in ("drafting", "paused")]
+    made = await asyncio.gather(*[get_draft_picks(upcoming[k]["draft_id"]) for k in started], return_exceptions=True)
+    made_by = {k: (m if isinstance(m, list) else []) for k, m in zip(started, made)}
 
     results, counts = [], {"picks": 0, "firsts": 0, "no_picks": 0, "scheduled": 0, "within_30": 0, "order_set": 0}
     for order, (lg, (rosters, league_users, traded, _d)) in enumerate(zip(leagues, fetched)):
@@ -5773,13 +5777,32 @@ async def get_draft_prep(req: UserRequest):
             names.sort(key=lambda x: (not x["starter"], x["taxi"] or x["ir"], x["age"] or 99))
             depth.append({"position": pos, "have": have, "start": round(demand, 1), "want": round(want, 1),
                           "diff": diff, "status": status, "players": names})
+        # players you've taken so far in this draft, by position
+        mine_made = [pk for pk in made_by.get((lg["league_id"], year), [])
+                     if isinstance(pk, dict) and (pk.get("roster_id") == me or pk.get("picked_by") == user_id)]
+        drafted = {x["position"]: {"position": x["position"], "count": 0, "players": []} for x in depth}
+        for pk in sorted(mine_made, key=lambda z: z.get("pick_no") or 0):
+            pid = str(pk.get("player_id") or "")
+            pl = players_db.get(pid) or {}
+            md = pk.get("metadata") or {}
+            pos = pl.get("position") or md.get("position") or ""
+            f, l = (pl.get("first_name") or md.get("first_name") or "").strip(), (pl.get("last_name") or md.get("last_name") or "").strip()
+            nm = f"{f[:1]}. {l}" if f and l else (f or l or pid)
+            slot = f"{pk.get('round')}.{((pk.get('pick_no') or 1) - 1) % max(teams, 1) + 1:02d}"
+            for pk2 in picks:
+                if pk2.get("overall") and pk2["overall"] == pk.get("pick_no"):
+                    pk2["used"] = nm                     # this pick has been made
+            row = drafted.setdefault(pos, {"position": pos, "count": 0, "players": []})
+            row["count"] += 1
+            row["players"].append({"id": pid, "name": nm, "pick": slot})
         deep = [x["position"] for x in depth if x["status"] == "deep"]
         thin = [x["position"] for x in depth if x["status"] == "thin"]
         results.append({"order": order, "league": lg["name"], "team": tname.get(me), "draft_year": year,
                         "draft_status": d.get("status") or "not created", "start_time": start, "days": days,
                         "draft_type": typ if d else None, "rounds": rounds, "order_set": bool(sm),
                         "picks": picks, "firsts": sum(1 for x in picks if x["round"] == 1), "later": later,
-                        "depth": depth, "deep": deep, "thin": thin,
+                        "depth": depth, "deep": deep, "thin": thin, "drafted": list(drafted.values()),
+                        "drafted_total": len(mine_made), "draft_live": (lg["league_id"], year) in made_by,
                         "skip": deep, "advice": (f"Deep at {', '.join(deep)} — don't spend early picks there" if deep else "")
                                                 + ("; " if deep and thin else "") + (f"thin at {', '.join(thin)}" if thin else "")})
     return {"summary": {"leagues": len(results), **counts}, "results": results,

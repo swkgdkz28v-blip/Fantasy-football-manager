@@ -194,6 +194,7 @@ function DraftPrepView({ data }) {
   if (!data?.results?.length) return e(Alert, { type: 'info' }, e('p', null, 'No leagues found.'));
   const sm = data.summary || {};
   const DC = { deep: 'var(--accent4)', thin: 'var(--accent2)', ok: 'var(--text3)' };
+  const PC2 = { past: 'var(--accent2)', near: 'var(--accent3)', young: 'var(--accent)' };
   const when = r => {
     if (r.draft_status === 'drafting' || r.draft_status === 'paused') return { t: r.draft_status === 'paused' ? 'Paused' : '🔴 Drafting now', c: 'var(--accent2)' };
     if (!r.start_time) return { t: r.draft_status === 'not created' ? 'Draft not created' : 'Not scheduled', c: 'var(--text3)' };
@@ -212,22 +213,35 @@ function DraftPrepView({ data }) {
     list.map(r => { const w = when(r); return e(Card, { key: r.league },
       dHead(r.league, `${r.team} · ${r.draft_year} draft${r.order_set ? ' · order set' : ''}`,
         e('span', { style: { fontSize: 11, fontWeight: 700, color: w.c, whiteSpace: 'nowrap' } }, w.t)),
-      // picks
-      r.picks.length
-        ? e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 8 } }, r.picks.map((p, i) => e('span', { key: i, style: {
-            fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 7, background: 'var(--surface2)',
-            border: `1px solid ${p.round === 1 ? 'var(--accent)' : 'var(--border)'}`, color: p.round === 1 ? 'var(--accent)' : 'var(--accent4)' } },
-            p.label, p.from ? e('span', { style: { fontSize: 10, fontWeight: 500, color: 'var(--purple)', marginLeft: 4 } }, `via ${p.from}`) : null)))
-        : e('div', { style: { fontSize: 12, color: 'var(--accent2)', marginBottom: 8 } }, `No ${r.draft_year} picks`),
+      // picks: the next draft plus the two after it, one row per year (same year colors as All Draft Picks)
+      e('div', { style: { marginBottom: 8 } }, [{ year: r.draft_year, picks: r.picks }, ...(r.later || [])].map((y, yi) => {
+        const yc = ['var(--accent4)', 'var(--purple)', 'var(--accent3)'][yi % 3];
+        return e('div', { key: y.year, style: { display: 'flex', gap: 6, alignItems: 'flex-start', padding: '4px 0', borderTop: yi ? '1px solid var(--border)' : 'none' } },
+          e('span', { style: { fontFamily: 'Bebas Neue', fontSize: '1.05rem', letterSpacing: 1, color: yc, minWidth: 38, paddingTop: 2 } }, y.year),
+          y.picks.length
+            ? e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5, flex: 1 } }, y.picks.map((p, i) => e('span', { key: i, style: {
+                fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 7, background: 'var(--surface2)',
+                border: `1px solid ${p.round === 1 ? 'var(--accent)' : 'var(--border)'}`, color: p.round === 1 ? 'var(--accent)' : 'var(--text)' } },
+                p.label, p.from ? e('span', { style: { fontSize: 10, fontWeight: 500, color: 'var(--purple)', marginLeft: 4 } }, `via ${p.from}`) : null)))
+            : e('span', { style: { fontSize: 12, color: 'var(--accent2)', paddingTop: 3 } }, 'No picks'));
+      })),
       // depth by position
-      e('div', { style: { display: 'flex', gap: 5, flexWrap: 'wrap' } }, r.depth.map(x => e('div', { key: x.position, style: {
-          flex: '1 1 0', minWidth: 62, textAlign: 'center', padding: '4px 2px', borderRadius: 8, background: 'var(--surface2)',
-          border: `1px solid ${x.status === 'ok' ? 'var(--border)' : DC[x.status]}` } },
-        e('div', { style: { fontSize: 11, fontWeight: 800, color: DC[x.status] } }, x.position),
-        e('div', { style: { fontSize: 14, fontWeight: 800 } }, x.have),
-        e('div', { style: { fontSize: 9, color: 'var(--text3)' } }, `start ${x.start}`),
-        x.status !== 'ok' && e('div', { style: { fontSize: 9, fontWeight: 800, color: DC[x.status] } }, x.status === 'deep' ? 'DEEP' : 'THIN')))),
+      e('div', { style: { display: 'flex', gap: 5, alignItems: 'flex-start' } }, r.depth.map(x => e('div', { key: x.position, style: { flex: '1 1 0', minWidth: 0 } },
+        e('div', { style: { textAlign: 'center', padding: '4px 2px', borderRadius: 8, background: 'var(--surface2)',
+            border: `1px solid ${x.status === 'ok' ? 'var(--border)' : DC[x.status]}` } },
+          e('div', { style: { fontSize: 11, fontWeight: 800, color: DC[x.status] } }, x.position),
+          e('div', { style: { fontSize: 14, fontWeight: 800 } }, x.have),
+          e('div', { style: { fontSize: 9, color: 'var(--text3)' } }, `start ${x.start}`),
+          x.status !== 'ok' && e('div', { style: { fontSize: 9, fontWeight: 800, color: DC[x.status] } }, x.status === 'deep' ? 'DEEP' : 'THIN')),
+        // the players at that position: ★ = in your lineup now; red past age cliff, orange near it, green 24 or under
+        e('div', { style: { marginTop: 4 } }, (x.players || []).map(pl => e('div', { key: pl.id, style: {
+            fontSize: 10, lineHeight: 1.35, color: PC2[pl.tag] || 'var(--text2)', fontWeight: pl.starter ? 800 : 500,
+            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', opacity: pl.taxi || pl.ir ? 0.75 : 1 } },
+          `${pl.starter ? '★' : ''}${pl.name}${pl.age ? ` ${pl.age}` : ''}${pl.taxi ? ' T' : pl.ir ? ' IR' : ''}`)))))),
+    
       r.advice && e('div', { style: { fontSize: 11, color: 'var(--text2)', marginTop: 6 } }, r.advice)); }),
+    e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 4 } }, '★ = in your lineup · T = taxi · ',
+      e('span', { style: { color: PC2.past } }, 'past age cliff'), ' · ', e('span', { style: { color: PC2.near } }, 'near it'), ' · ', e('span', { style: { color: PC2.young } }, '24 or under')),
     dNote(data.note));
 }
 

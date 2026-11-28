@@ -507,9 +507,57 @@ function TradeFinderView({ data }) {
 }
 
 // ── PLAYOFF PICTURE VIEW ──────────────────────────────────────────────────────
+// ── PLAYOFF PICTURE SEED HISTORY ──────────────────────────────────────────────
+// Saved on this device only: { [league_id]: { [games_played]: { seed, in, at } } }. Keyed by games played so
+// re-running in the same week overwrites, and each league compares against its last saved earlier week.
+const ppKey = data => `pp.${(data.username || 'me').toLowerCase()}.${data.season || ''}`;
+const PP_KEEP = 20;
+function ppDiffAndSave(data) {
+  const all = store.get(ppKey(data), {});
+  const rows = [...(data.inside || []), ...(data.outside || [])];
+  const diff = {};
+  rows.forEach(r => {
+    const id = r.league_id || r.league, g = r.games_played ?? 0, hist = all[id] || {};
+    const earlier = Object.keys(hist).map(Number).filter(x => x < g).sort((a, b) => b - a);
+    const isIn = r.rank <= r.playoff_spots;
+    if (earlier.length) {
+      const p = hist[earlier[0]];
+      diff[id] = { move: p.seed - r.rank, from: p.seed, wasIn: p.in, nowIn: isIn,
+                   movedIn: !p.in && isIn, fellOut: p.in && !isIn, since: g - earlier[0] };
+    }
+    hist[g] = { seed: r.rank, in: isIn, at: Date.now() };
+    Object.keys(hist).map(Number).sort((a, b) => b - a).slice(PP_KEEP).forEach(k => delete hist[k]);
+    all[id] = hist;
+  });
+  store.set(ppKey(data), all);
+  return diff;
+}
+
 function PlayoffPictureView({ data }) {
+  const [diff, setDiff] = useState(null);
+  const [changedOnly, setChangedOnly] = useState(false);
+  useEffect(() => { if (data && (data.inside || data.outside)) setDiff(ppDiffAndSave(data)); }, [data]);
   if (!data) return null;
   const sm = data.summary || {};
+  const dOf = r => (diff || {})[r.league_id || r.league];
+  const changed = r => { const d = dOf(r); return d && (d.move !== 0 || d.movedIn || d.fellOut); };
+  const dv = Object.values(diff || {});
+  const mv = { up: dv.filter(d => d.move > 0 && !d.movedIn).length, down: dv.filter(d => d.move < 0 && !d.fellOut).length,
+               in: dv.filter(d => d.movedIn).length, out: dv.filter(d => d.fellOut).length };
+  const hasHistory = dv.length > 0;
+  // seed movement badge + extra highlight for moving into / falling out of the playoffs
+  const moveTag = r => { const d = dOf(r); if (!d) return null;
+    if (d.movedIn || d.fellOut) return null;           // shown as its own banner line instead
+    if (d.move > 0) return e('span', { style: { fontSize: 11, fontWeight: 800, color: 'var(--accent)', whiteSpace: 'nowrap', flexShrink: 0 } }, `▲${d.move}`);
+    if (d.move < 0) return e('span', { style: { fontSize: 11, fontWeight: 800, color: 'var(--accent2)', whiteSpace: 'nowrap', flexShrink: 0 } }, `▼${-d.move}`);
+    return null; };
+  const bigMove = r => { const d = dOf(r); if (!d || !(d.movedIn || d.fellOut)) return null;
+    return e('div', { style: { display: 'inline-block', fontSize: 10, fontWeight: 900, borderRadius: 6, padding: '2px 8px', marginBottom: 3,
+      color: d.movedIn ? '#0d0f14' : '#fff', background: d.movedIn ? 'var(--accent)' : 'var(--accent2)' } },
+      d.movedIn ? `⬆ MOVED INTO THE PLAYOFFS · was #${d.from}` : `⬇ FELL OUT OF THE PLAYOFFS · was #${d.from}`); };
+  const rowBg = r => { const d = dOf(r); return !d ? null : d.movedIn ? 'rgba(0,229,160,0.10)' : d.fellOut ? 'rgba(255,77,109,0.10)' : null; };
+  const rowEdge = r => { const d = dOf(r); return !d ? null : d.movedIn ? 'var(--accent)' : d.fellOut ? 'var(--accent2)' : null; };
+  const keep = r => !changedOnly || changed(r);
   if (!sm.leagues) return e(Alert, { type: 'info' }, e('p', null, 'No leagues still in the regular season.'));
   const pctColor = p => p >= 85 ? 'var(--accent)' : p >= 60 ? 'var(--accent4)' : p >= 35 ? 'var(--accent3)' : p >= 10 ? '#ff8c42' : 'var(--accent2)';
   // clinch math for your team: ✅ clinched · ❌ eliminated · magic number (in a spot) · elimination number (out)
@@ -534,12 +582,13 @@ function PlayoffPictureView({ data }) {
       e('div', { style: { color: seedCol, fontWeight: 700 } },
         `${t.status === 'final' ? 'Seed' : 'If it holds'}: #${r.rank} → #${t.proj_rank}${ch ? ` (${ch > 0 ? '▲' : '▼'}${Math.abs(ch)})` : ''} · ${t.proj_record}${inOut}`));
   };
-  const row = (r, left, right) => e('div', { key: r.league, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', background: 'var(--surface)', border: '1px solid var(--border)', borderLeft: `3px solid ${pctColor(r.playoff_pct)}`, borderRadius: 10, marginBottom: 6 } },
+  const row = (r, left, right) => e('div', { key: r.league, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', background: rowBg(r) || 'var(--surface)', border: `1px solid ${rowEdge(r) || 'var(--border)'}`, borderLeft: `${rowEdge(r) ? 5 : 3}px solid ${rowEdge(r) || pctColor(r.playoff_pct)}`, borderRadius: 10, marginBottom: 6 } },
     left,
     e('div', { style: { flex: 1, minWidth: 0 } },
+      bigMove(r),
       e('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
         e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } }, r.league),
-        chip(r.clinch)),
+        moveTag(r), chip(r.clinch)),
       e('div', { style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
         `${r.team} · ${r.record} · #${r.rank}/${r.total_teams}${!r.this_week && r.next && r.next.opp ? ` · next vs ${r.next.opp}` : ''}${r.next && r.next.swing >= 20 ? ' 🔥' : ''}`),
       clLine(r.clinch) && e('div', { style: { fontSize: 11, color: CL[r.clinch.code][1], lineHeight: 1.3, marginTop: 1 } }, clLine(r.clinch)),
@@ -569,16 +618,30 @@ function PlayoffPictureView({ data }) {
       sm.clinched > 0 ? e('span', { style: { color: 'var(--accent)', fontWeight: 700, marginRight: 12 } }, `✅ ${sm.clinched} clinched`) : null,
       sm.eliminated > 0 ? e('span', { style: { color: 'var(--accent2)', fontWeight: 700 } }, `❌ ${sm.eliminated} eliminated`) : null),
     sm.shaky > 0 && e('div', { style: { fontSize: 12, color: 'var(--accent3)', marginBottom: 10 } }, `⚠️ ${sm.shaky} of your playoff spots are under 60% to hold.`),
+    // seed changes since the last week saved on this device
+    diff && (hasHistory
+      ? e('div', { className: 'card', style: { padding: '10px 12px', marginBottom: 10 } },
+          e('div', { style: { fontSize: 10, fontWeight: 800, color: 'var(--text3)', letterSpacing: 0.5, marginBottom: 6 } }, 'SEED CHANGES SINCE LAST WEEK'),
+          e('div', { style: { display: 'flex', gap: 6, marginBottom: 8 } },
+            [['⬆ Moved in', mv.in, 'var(--accent)', true], ['▲ Up', mv.up, 'var(--accent)'], ['▼ Down', mv.down, 'var(--accent2)'], ['⬇ Fell out', mv.out, 'var(--accent2)', true]].map(([l, n, c, big]) =>
+              e('div', { key: l, style: { flex: 1, textAlign: 'center', padding: '6px 2px', borderRadius: 8, background: big && n ? (c === 'var(--accent)' ? 'rgba(0,229,160,0.12)' : 'rgba(255,77,109,0.12)') : 'var(--surface2)', border: `1px solid ${big && n ? c : 'var(--border)'}` } },
+                e('div', { style: { fontSize: 18, fontWeight: 800, color: n ? c : 'var(--text3)' } }, n),
+                e('div', { style: { fontSize: 9, color: 'var(--text3)' } }, l)))),
+          e('div', { style: { display: 'flex', gap: 6 } },
+            ['All leagues', 'Changed only'].map((l, i) => e('button', { key: l, onClick: () => setChangedOnly(!!i), style: { flex: 1, padding: '6px 4px', fontSize: 12, fontWeight: 700, borderRadius: 8,
+              border: `1px solid ${changedOnly === !!i ? 'var(--accent)' : 'var(--border)'}`, background: changedOnly === !!i ? 'var(--surface2)' : 'transparent', color: changedOnly === !!i ? 'var(--text)' : 'var(--text3)' } }, l))))
+      : e('div', { style: { fontSize: 11, color: 'var(--text3)', marginBottom: 10 } }, '📈 Seed tracking started — run this again next week to see who moved up, down, in or out.')),
     data.inside.length > 0 && e('div', null,
       secTitle(`✅ In a playoff spot (${data.inside.length}) — by seed`, 'var(--accent)'),
-      data.inside.map(r => row(r, seedBadge(r), cushion(r)))),
+      data.inside.filter(keep).map(r => row(r, seedBadge(r), cushion(r)))),
     live.length > 0 && e('div', { style: { marginTop: 14 } },
       secTitle(`🎯 Out — still alive (${live.length}) — best odds first`, 'var(--accent3)'),
-      live.map(r => row(r, null, gb(r)))),
+      live.filter(keep).map(r => row(r, null, gb(r)))),
     dead.length > 0 && e('details', { className: 'card', style: { marginTop: 14, borderLeft: '3px solid var(--accent2)' } },
       e('summary', { style: { cursor: 'pointer', fontSize: 13, fontWeight: 700, color: 'var(--accent2)' } }, `🔨 Under 10% (${dead.length}) — sell mode`),
-      dead.map(r => lineRow(r.league, `${r.league} · ${r.record}`,
-        `${r.clinch?.code === 'eliminated' ? '❌ · ' : r.clinch?.code === 'elim' ? `⏳ Elim ${r.clinch.number} · ` : ''}${r.games_back > 0 ? `${r.games_back} GB · ` : ''}${r.playoff_pct}%`, 'var(--accent2)'))),
+      dead.filter(keep).map(r => { const d = dOf(r);
+        return lineRow(r.league, `${d?.fellOut ? '⬇ OUT · ' : d && d.move ? (d.move > 0 ? `▲${d.move} · ` : `▼${-d.move} · `) : ''}${r.league} · ${r.record}`,
+        `${r.clinch?.code === 'eliminated' ? '❌ · ' : r.clinch?.code === 'elim' ? `⏳ Elim ${r.clinch.number} · ` : ''}${r.games_back > 0 ? `${r.games_back} GB · ` : ''}${r.playoff_pct}%`, 'var(--accent2)'); })),
     data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 10 } }, data.note));
 }
 

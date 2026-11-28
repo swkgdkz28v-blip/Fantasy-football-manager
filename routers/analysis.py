@@ -3149,7 +3149,8 @@ async def get_playoff_odds(req: UserRequest, only_league_id: Optional[str] = Non
                 }
 
         results.append({
-            "league": league["name"], "team": my_team_name,
+            "league_id": league["league_id"], "league": league["name"], "team": my_team_name,
+            "games_played": st_of(my_roster).get("wins", 0) + st_of(my_roster).get("losses", 0) + st_of(my_roster).get("ties", 0),
             "record": f"{st_of(my_roster).get('wins', 0)}-{st_of(my_roster).get('losses', 0)}" + (f"-{st_of(my_roster)['ties']}" if st_of(my_roster).get("ties") else ""),
             "rank": rank_now, "total_teams": len(team_ids), "playoff_spots": playoff_spots, "byes": _byes_for(playoff_spots),
             "my_wins": base_wins[my_roster["roster_id"]], "my_pf": round(base_pf[my_roster["roster_id"]], 1),
@@ -3166,7 +3167,7 @@ async def get_playoff_odds(req: UserRequest, only_league_id: Optional[str] = Non
     order = {lg["name"]: i for i, lg in enumerate(leagues)}
     results.sort(key=lambda r: order.get(r["league"], 10**6))
     return {
-        "week": week, "sims": SIMS,
+        "week": week, "sims": SIMS, "season": season, "username": req.username,
         "summary": {
             "leagues": len(results),
             "clinched_or_safe": sum(1 for r in results if r["playoff_pct"] >= 85),
@@ -4708,8 +4709,8 @@ async def get_playoff_picture(req: UserRequest):
     base = await get_playoff_odds(req)
     inside, outside = [], []
     for r in base["results"]:
-        row = {k: r[k] for k in ("league", "team", "record", "rank", "total_teams", "playoff_spots", "byes",
-                                 "playoff_pct", "bye_pct", "exp_wins", "status", "color", "games_left", "my_pf")}
+        row = {k: r[k] for k in ("league_id", "league", "team", "record", "rank", "total_teams", "playoff_spots", "byes",
+                                 "playoff_pct", "bye_pct", "exp_wins", "status", "color", "games_left", "my_pf", "games_played")}
         ng = r.get("next_game") or {}
         row["next"] = {"opp": ng.get("opp_name"), "win_prob": ng.get("win_prob"), "swing": ng.get("swing")} if ng else None
         row["clinch"] = r.get("clinch")
@@ -4726,7 +4727,7 @@ async def get_playoff_picture(req: UserRequest):
     outside.sort(key=lambda x: (-x["playoff_pct"], x["games_back"], x["league"]))
     n = len(inside) + len(outside)
     return {
-        "week": base["week"], "sims": base["sims"],
+        "week": base["week"], "sims": base["sims"], "season": base.get("season"), "username": req.username,
         "summary": {"leagues": n, "in": len(inside), "out": len(outside),
                     "byes": sum(1 for x in inside if x["has_bye"]),
                     "shaky": sum(1 for x in inside if x["playoff_pct"] < 60),

@@ -188,6 +188,49 @@ const dFold = (title, color, items) => items?.length > 0 && e('details', { class
 const dHead = (title, sub, right) => e('div', { className: 'card-header', style: { marginBottom: 6 } },
   e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, title), sub && e('div', { className: 'card-subtitle' }, sub)), right);
 
+// ── DRAFT PREP VIEW ───────────────────────────────────────────────────────────
+function DraftPrepView({ data }) {
+  const [sort, setSort] = useState('league');
+  if (!data?.results?.length) return e(Alert, { type: 'info' }, e('p', null, 'No leagues found.'));
+  const sm = data.summary || {};
+  const DC = { deep: 'var(--accent4)', thin: 'var(--accent2)', ok: 'var(--text3)' };
+  const when = r => {
+    if (r.draft_status === 'drafting' || r.draft_status === 'paused') return { t: r.draft_status === 'paused' ? 'Paused' : '🔴 Drafting now', c: 'var(--accent2)' };
+    if (!r.start_time) return { t: r.draft_status === 'not created' ? 'Draft not created' : 'Not scheduled', c: 'var(--text3)' };
+    const d = new Date(r.start_time).toLocaleDateString([], { month: 'short', day: 'numeric' });
+    const days = Math.round(r.days);
+    return { t: days < 0 ? `${d} · started` : days === 0 ? `${d} · today` : `${d} · in ${days}d`, c: days <= 7 ? 'var(--accent2)' : days <= 30 ? 'var(--accent3)' : 'var(--text2)' };
+  };
+  const list = sort === 'soon' ? [...data.results].sort((a, b) => (a.start_time || 9e15) - (b.start_time || 9e15) || a.order - b.order) : data.results;
+  return e('div', null,
+    e('div', { className: 'stat-row' },
+      e(StatTile, { value: sm.picks ?? 0, label: 'Picks Next Draft', color: 'var(--accent4)' }),
+      e(StatTile, { value: sm.firsts ?? 0, label: '1st Rounders', color: 'var(--accent)' }),
+      e(StatTile, { value: sm.within_30 ?? 0, label: 'Drafts ≤ 30 days', color: 'var(--accent3)' }),
+      e(StatTile, { value: sm.no_picks ?? 0, label: 'Leagues, no picks', color: 'var(--accent2)' })),
+    e('div', { style: { display: 'flex', gap: 6, marginBottom: 10 } }, dPill(sort === 'league', 'League order', () => setSort('league')), dPill(sort === 'soon', 'Soonest draft', () => setSort('soon'))),
+    list.map(r => { const w = when(r); return e(Card, { key: r.league },
+      dHead(r.league, `${r.team} · ${r.draft_year} draft${r.order_set ? ' · order set' : ''}`,
+        e('span', { style: { fontSize: 11, fontWeight: 700, color: w.c, whiteSpace: 'nowrap' } }, w.t)),
+      // picks
+      r.picks.length
+        ? e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 8 } }, r.picks.map((p, i) => e('span', { key: i, style: {
+            fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 7, background: 'var(--surface2)',
+            border: `1px solid ${p.round === 1 ? 'var(--accent)' : 'var(--border)'}`, color: p.round === 1 ? 'var(--accent)' : 'var(--accent4)' } },
+            p.label, p.from ? e('span', { style: { fontSize: 10, fontWeight: 500, color: 'var(--purple)', marginLeft: 4 } }, `via ${p.from}`) : null)))
+        : e('div', { style: { fontSize: 12, color: 'var(--accent2)', marginBottom: 8 } }, `No ${r.draft_year} picks`),
+      // depth by position
+      e('div', { style: { display: 'flex', gap: 5, flexWrap: 'wrap' } }, r.depth.map(x => e('div', { key: x.position, style: {
+          flex: '1 1 0', minWidth: 62, textAlign: 'center', padding: '4px 2px', borderRadius: 8, background: 'var(--surface2)',
+          border: `1px solid ${x.status === 'ok' ? 'var(--border)' : DC[x.status]}` } },
+        e('div', { style: { fontSize: 11, fontWeight: 800, color: DC[x.status] } }, x.position),
+        e('div', { style: { fontSize: 14, fontWeight: 800 } }, x.have),
+        e('div', { style: { fontSize: 9, color: 'var(--text3)' } }, `start ${x.start}`),
+        x.status !== 'ok' && e('div', { style: { fontSize: 9, fontWeight: 800, color: DC[x.status] } }, x.status === 'deep' ? 'DEEP' : 'THIN')))),
+      r.advice && e('div', { style: { fontSize: 11, color: 'var(--text2)', marginTop: 6 } }, r.advice)); }),
+    dNote(data.note));
+}
+
 // ── ROSTER CRUNCH VIEW ────────────────────────────────────────────────────────
 function RosterCrunchView({ data }) {
   if (!data) return null;
@@ -355,8 +398,8 @@ FF.tab({ id: 'draft', label: 'Draft', icon: '🎓', groups: [
       endpoint: '/analysis/draft-picks', view: DraftPicksView },
   ]},
   { label: 'Planning', features: [
-    { id: 'roster-crunch', title: 'Roster Crunch', sub: 'Picks vs open roster + taxi spots', icon: '🧮', tint: 'orange',
-      endpoint: '/analysis/roster-crunch', view: RosterCrunchView, badge: d => d.summary && cnt(d.summary.need_cuts, 'red') },
+    { id: 'draft-prep', title: 'Draft Prep', sub: 'Draft dates, your picks, and where you’re deep or thin', icon: '🧮', tint: 'orange',
+      endpoint: '/analysis/draft-prep', view: DraftPrepView, badge: d => d.summary && d.summary.within_30 ? { n: d.summary.within_30, color: 'orange' } : null },
     { id: 'draft-for', title: 'Draft-For Guide', sub: 'Positions to target in each league', icon: '🎯', tint: 'green',
       endpoint: '/analysis/draft-for', view: DraftForView },
     { id: 'rookie-board', title: 'Rookie Draft Board', sub: 'Your picks and what to target', icon: '🎓', tint: 'green',

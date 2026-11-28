@@ -5673,6 +5673,7 @@ async def get_draft_prep(req: UserRequest):
     fetched = await asyncio.gather(*[asyncio.gather(get_rosters(lg["league_id"]), get_league_users(lg["league_id"]),
                                                     get_traded_picks(lg["league_id"]), get_drafts(lg["league_id"])) for lg in leagues])
     now_ms = datetime.now(timezone.utc).timestamp() * 1000
+    proj_array = await get_projections(season, current_week)
     # full draft objects for upcoming drafts (slot order, start time)
     upcoming = {}
     for lg, (_, _, _, drafts) in zip(leagues, fetched):
@@ -5721,17 +5722,28 @@ async def get_draft_prep(req: UserRequest):
         typ, rev = d.get("type") or "linear", int(ds.get("reversal_round") or 0)
         if sm:
             counts["order_set"] += 1
+        # until the order is set, project it from standings (worst record picks first, ties by fewer points)
+        def _fp(r):
+            x = r.get("settings") or {}
+            return (x.get("wins", 0) + 0.5 * x.get("ties", 0), (x.get("fpts", 0) or 0) + (x.get("fpts_decimal", 0) or 0) / 100)
+        proj_slot = {r["roster_id"]: i + 1 for i, r in enumerate(sorted(rosters, key=_fp))}
+        has_record = any((r.get("settings") or {}).get("wins", 0) + (r.get("settings") or {}).get("losses", 0) for r in rosters)
         picks = []
         for pk in _picks_held(me, rosters, traded, year, rounds):
             orig, rnd = pk["original_roster"], pk["round"]
             label, overall = None, None
+            projected = False
+            if not sm and has_record and orig in proj_slot:
+                sl = proj_slot[orig]
+                label, overall, projected = f"~{rnd}.{sl:02d}", (rnd - 1) * len(rosters) + sl, True
             if orig in sm:
                 flip = typ == "snake" and rnd % 2 == 0
                 if rev and rnd >= rev:
                     flip = not flip
                 pos = teams + 1 - sm[orig] if flip else sm[orig]
                 label, overall = f"{rnd}.{pos:02d}", (rnd - 1) * teams + pos
-            picks.append({"round": rnd, "label": label or f"Rd {rnd}", "overall": overall, "set": label is not None,
+            picks.append({"round": rnd, "label": label or f"Rd {rnd}", "overall": overall, "set": label is not None and not projected,
+                          "projected": projected,
                           "from": None if orig == me else tname.get(orig, f"Team {orig}")})
         picks.sort(key=lambda x: (x["round"], x["overall"] or 999))
         # the two drafts after that (no order yet): rounds only
@@ -5795,6 +5807,29 @@ async def get_draft_prep(req: UserRequest):
             row = drafted.setdefault(pos, {"position": pos, "count": 0, "players": []})
             row["count"] += 1
             row["players"].append({"id": pid, "name": nm, "pick": slot})
+        proj_map = build_proj_map(proj_array, lg.get("scoring_settings") or {})
+        te_prem = float((lg.get("scoring_settings") or {}).get("bonus_rec_te") or 0) > 0
+        ca = _core_age(lg, my, players_db, proj_map) or {}
+        for x in depth:
+            pos = x["position"]
+            cliff = CLIFF.get(pos, 30)
+            core_pos = [c for c in ca.get("core", []) if c["position"] == pos]
+            aging = [c for c in core_pos if c["age"] >= cliff - 1]
+            young = [p for p in roster if p.get("position") == pos and (p.get("age") or 99) <= 24]
+            score = x["start"] * 1.5 - len(young) + 1.0 * len(aging) - 0.25 * max(x["have"] - x["start"] - 1, 0)
+            if pos == "QB" and superflex: score += 1.0
+            if pos == "TE" and te_prem: score += 0.5
+            x["score"] = round(score, 2)
+            why = []
+            n_past = sum(1 for c in aging if c["age"] >= cliff)
+            if n_past: why.append(f"{n_past} starter{'s' if n_past > 1 else ''} past cliff")
+            if len(aging) - n_past: why.append(f"{len(aging) - n_past} near cliff")
+            why.append(f"{len(young)} age 24 or under")
+            x["why"] = " · ".join(why)
+        ranked = sorted(depth, key=lambda x: -x["score"])
+        targets = [x["position"] for x in ranked[:2] if x["score"] >= 1.5]
+        for x in depth:
+            x["target"] = x["position"] in targets
         deep = [x["position"] for x in depth if x["status"] == "deep"]
         thin = [x["position"] for x in depth if x["status"] == "thin"]
         results.append({"order": order, "league": lg["name"], "team": tname.get(me), "draft_year": year,
@@ -5803,8 +5838,13 @@ async def get_draft_prep(req: UserRequest):
                         "picks": picks, "firsts": sum(1 for x in picks if x["round"] == 1), "later": later,
                         "depth": depth, "deep": deep, "thin": thin, "drafted": list(drafted.values()),
                         "drafted_total": len(mine_made), "draft_live": (lg["league_id"], year) in made_by,
-                        "skip": deep, "advice": (f"Deep at {', '.join(deep)} — don't spend early picks there" if deep else "")
-                                                + ("; " if deep and thin else "") + (f"thin at {', '.join(thin)}" if thin else "")})
+                        "targets": targets or ["BPA"], "window": ca.get("window"), "core_age": ca.get("core_age"),
+                        "skip": deep, "advice": "; ".join(x for x in [
+                            f"Target {', '.join(targets)}" if targets else "No clear hole — best player available",
+                            f"deep at {', '.join(deep)}, don't spend early picks there" if deep else "",
+                            f"thin at {', '.join(thin)}" if thin else ""] if x)})
     return {"summary": {"leagues": len(results), **counts}, "results": results,
-            "note": "Deep = 2+ more than you start plus normal depth (1, or 2 at QB in superflex); thin = short of that. "
+            "note": "🎯 Target = biggest future need: lineup demand, few players 24 or under, starters at/near their age cliff "
+                    "(RB 27, WR 30, TE 31, QB 35), plus superflex/TE premium. ~1.04 = projected from standings until the order is set. "
+                    "Deep = 2+ more than you start plus normal depth (1, or 2 at QB in superflex); thin = short of that. "
                     "Draft dates and exact slots appear once Sleeper creates the next draft (usually after the league rolls over)."}

@@ -225,6 +225,7 @@ function DraftForView({ data }) {
   if (!data?.results?.length) return e(Alert, { type: 'info' }, e('p', null, 'No leagues found.'));
   const by = data.summary?.by_target || {};
   const GC = { Target: 'var(--accent2)', Depth: 'var(--accent3)', Set: 'var(--accent)' };
+  const PC = { past: 'var(--accent2)', near: 'var(--accent3)', young: 'var(--accent)' };
   const keys = ['QB', 'RB', 'WR', 'TE', 'BPA'].filter(k => by[k]);
   const list = data.results.filter(r => pos === 'all' || r.targets.includes(pos));
   return e('div', null,
@@ -237,7 +238,17 @@ function DraftForView({ data }) {
         e(PosBadge, { pos: x.position }),
         e('div', { style: { flex: 1, minWidth: 0 } },
           e('div', { style: { fontSize: 12, fontWeight: 800, color: GC[x.grade] } }, `${x.grade} · start ${x.starters} · have ${x.rostered}`),
-          e('div', { style: { fontSize: 11, color: 'var(--text3)', lineHeight: 1.35 } }, x.why)))))),
+          e('div', { style: { fontSize: 11, color: 'var(--text3)', lineHeight: 1.35 } }, x.why),
+          // your players at this position: bold = in your best lineup; red past cliff, orange near it, green 24 or under
+          x.players?.length > 0 && e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 } },
+            x.players.map(pl => e('span', { key: pl.id, style: { fontSize: 11, padding: '2px 7px', borderRadius: 6,
+                background: 'var(--surface2)', border: `1px solid ${PC[pl.tag] || 'var(--border)'}`,
+                color: PC[pl.tag] || 'var(--text2)', fontWeight: pl.starter ? 800 : 500 } },
+              `${pl.starter ? '★ ' : ''}${pl.name}${pl.age ? ` ${pl.age}` : ''}${pl.taxi ? ' · taxi' : pl.ir ? ' · IR' : ''}`))),
+          x.players?.length === 0 && e('div', { style: { fontSize: 11, color: 'var(--accent2)', marginTop: 3 } }, 'None on roster')))))),
+    e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 4 } },
+      e('span', null, '★ = in your best lineup · '),
+      e('span', { style: { color: PC.past } }, 'past cliff'), ' · ', e('span', { style: { color: PC.near } }, 'near cliff'), ' · ', e('span', { style: { color: PC.young } }, '24 or under')),
     dNote(data.note));
 }
 
@@ -305,7 +316,9 @@ function RookieExposureView({ data }) {
 
 // ── DRAFT RECAP VIEW ──────────────────────────────────────────────────────────
 function DraftRecapView({ data }) {
-  if (!data?.results?.length) return e(Alert, { type: 'info' }, e('p', null, 'No completed rookie drafts found in your leagues this season.'));
+  const errs = data?.errors?.length > 0 && e(Alert, { type: 'warning', title: `⚠️ ${data.errors.length} draft${data.errors.length === 1 ? '' : 's'} couldn’t be read` },
+    data.errors.slice(0, 5).map((t, i) => e('p', { key: i, style: { fontSize: 11 } }, t)));
+  if (!data?.results?.length) return e('div', null, errs, e(Alert, { type: 'info' }, e('p', null, 'No completed rookie drafts found in your leagues this season.')));
   const sm = data.summary || {};
   const VC = { Value: 'var(--accent)', Reach: 'var(--accent2)', 'On par': 'var(--text2)' };
   const sign = v => v == null ? '' : `${v > 0 ? '+' : ''}${v}`;
@@ -315,6 +328,7 @@ function DraftRecapView({ data }) {
       e(StatTile, { value: sm.reaches ?? 0, label: 'Reaches', color: 'var(--accent2)' }),
       e(StatTile, { value: sign(sm.net ?? 0), label: 'Net picks of value', color: (sm.net ?? 0) >= 0 ? 'var(--accent)' : 'var(--accent2)' }),
       e(StatTile, { value: sm.drafts ?? 0, label: 'Drafts', color: 'var(--text3)' })),
+    errs,
     data.results.map(r => e(Card, { key: r.league },
       dHead(r.league, `${r.team} · ${r.season} · ${r.teams} teams`,
         r.net != null && e(Tag, { color: r.net >= 0 ? 'green' : 'red' }, `${sign(r.net)} net`)),

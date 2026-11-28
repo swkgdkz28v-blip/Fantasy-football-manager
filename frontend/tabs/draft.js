@@ -221,10 +221,26 @@ function DraftPrepView({ data }) {
           y.picks.length
             ? e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5, flex: 1 } }, y.picks.map((p, i) => e('span', { key: i, style: {
                 fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 7, background: 'var(--surface2)',
-                border: `1px solid ${p.round === 1 ? 'var(--accent)' : 'var(--border)'}`, color: p.round === 1 ? 'var(--accent)' : 'var(--text)' } },
-                p.label, p.from ? e('span', { style: { fontSize: 10, fontWeight: 500, color: 'var(--purple)', marginLeft: 4 } }, `via ${p.from}`) : null)))
+                border: `1px solid ${p.round === 1 ? 'var(--accent)' : 'var(--border)'}`, color: p.round === 1 ? 'var(--accent)' : 'var(--text)',
+                opacity: p.used ? 0.55 : 1 } },
+                p.used ? e('span', { style: { textDecoration: 'line-through' } }, p.label) : p.label,
+                p.used ? e('span', { style: { fontSize: 10, fontWeight: 600, color: 'var(--text2)', marginLeft: 4 } }, `✓ ${p.used}`)
+                  : p.from ? e('span', { style: { fontSize: 10, fontWeight: 500, color: 'var(--purple)', marginLeft: 4 } }, `via ${p.from}`) : null)))
             : e('span', { style: { fontSize: 12, color: 'var(--accent2)', paddingTop: 3 } }, 'No picks'));
       })),
+      // drafted in this draft so far, by position (fills in once the draft starts)
+      e('div', { style: { fontSize: 10, fontWeight: 800, color: 'var(--text3)', letterSpacing: 0.5, margin: '2px 0 4px' } },
+        r.draft_live ? `DRAFTED THIS DRAFT (${r.drafted_total})` : `DRAFTED THIS DRAFT · starts when the ${r.draft_year} draft does`),
+      e('div', { style: { display: 'flex', gap: 5, alignItems: 'flex-start', marginBottom: 8 } }, (r.drafted || []).map(x => e('div', { key: x.position, style: { flex: '1 1 0', minWidth: 0 } },
+        e('div', { style: { textAlign: 'center', padding: '4px 2px', borderRadius: 8, background: 'var(--surface2)',
+            border: `1px solid ${x.count ? 'var(--accent)' : 'var(--border)'}` } },
+          e('div', { style: { fontSize: 11, fontWeight: 800, color: x.count ? 'var(--accent)' : 'var(--text3)' } }, x.position),
+          e('div', { style: { fontSize: 14, fontWeight: 800, color: x.count ? 'var(--text)' : 'var(--text3)' } }, x.count),
+          e('div', { style: { fontSize: 9, color: 'var(--text3)' } }, 'drafted')),
+        e('div', { style: { marginTop: 4 } }, x.players.map(pl => e('div', { key: pl.id, style: {
+            fontSize: 10, lineHeight: 1.35, color: 'var(--accent)', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+          `${pl.pick} ${pl.name}`)))))),
+      e('div', { style: { fontSize: 10, fontWeight: 800, color: 'var(--text3)', letterSpacing: 0.5, marginBottom: 4 } }, 'ON YOUR ROSTER'),
       // depth by position
       e('div', { style: { display: 'flex', gap: 5, alignItems: 'flex-start' } }, r.depth.map(x => e('div', { key: x.position, style: { flex: '1 1 0', minWidth: 0 } },
         e('div', { style: { textAlign: 'center', padding: '4px 2px', borderRadius: 8, background: 'var(--surface2)',

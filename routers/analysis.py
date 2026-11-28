@@ -2170,7 +2170,7 @@ async def _safe_draft(d):
 
 
 @router.post("/analysis/draft-picks")
-async def get_draft_picks(req: UserRequest):
+async def get_draft_picks_report(req: UserRequest):   # (named so it doesn't hide sleeper_client.get_draft_picks)
     """Every rookie-draft pick you hold for the next three drafts, in every league: your own picks you still have
     plus picks you acquired, and a list of your own picks you've traded away."""
     user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
@@ -5660,3 +5660,102 @@ async def _draft_recap(req: UserRequest):
             "results": results, "errors": errors,
             "note": "Your-league ADP = average spot each player went across your leagues' completed rookie drafts, scaled "
                     "to 12 teams. +/− = picks later/earlier than that average; ±3 picks or more counts as Value/Reach."}
+
+
+# ── DRAFT PREP (replaces Roster Crunch) ──────────────────────────────────────
+
+@router.post("/analysis/draft-prep")
+async def get_draft_prep(req: UserRequest):
+    """Per league, for the next rookie draft: when it is, the picks you hold (with exact slots once the order is
+    set), and where your roster is already deep or thin by position — so you know what not to draft."""
+    user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
+    user_id = user["user_id"]
+    fetched = await asyncio.gather(*[asyncio.gather(get_rosters(lg["league_id"]), get_league_users(lg["league_id"]),
+                                                    get_traded_picks(lg["league_id"]), get_drafts(lg["league_id"])) for lg in leagues])
+    now_ms = datetime.now(timezone.utc).timestamp() * 1000
+    # full draft objects for upcoming drafts (slot order, start time)
+    upcoming = {}
+    for lg, (_, _, _, drafts) in zip(leagues, fetched):
+        for d in drafts or []:
+            if isinstance(d, dict) and d.get("draft_id") and d.get("status") in ("pre_draft", "drafting", "paused"):
+                upcoming[(lg["league_id"], str(d.get("season")))] = d
+    details = await asyncio.gather(*[_safe_draft(d) for d in upcoming.values()])
+    for k, det in zip(list(upcoming), details):
+        if det:
+            upcoming[k] = {**upcoming[k], **det}
+
+    results, counts = [], {"picks": 0, "firsts": 0, "no_picks": 0, "scheduled": 0, "within_30": 0, "order_set": 0}
+    for order, (lg, (rosters, league_users, traded, _d)) in enumerate(zip(leagues, fetched)):
+        my = next((r for r in rosters if r.get("owner_id") == user_id), None)
+        if not my:
+            continue
+        me = my["roster_id"]
+        st = lg.get("settings") or {}
+        rounds = int(st.get("draft_rounds") or 4)
+        year = _next_draft_year(lg, season)
+        tname = {r["roster_id"]: _team_name(r, league_users, f"Team {r['roster_id']}") for r in rosters}
+        d = upcoming.get((lg["league_id"], year)) or {}
+        ds = d.get("settings") or {}
+        # draft timing
+        start = d.get("start_time")
+        days = round((start - now_ms) / 86400000, 1) if start else None
+        if start:
+            counts["scheduled"] += 1
+            if days is not None and days <= 30:
+                counts["within_30"] += 1
+        # slot order (if set)
+        sm = {}
+        for sl, rid in (d.get("slot_to_roster_id") or {}).items():
+            if rid is not None:
+                sm[int(rid)] = int(sl)
+        if not sm:
+            by_user = {r.get("owner_id"): r["roster_id"] for r in rosters}
+            for uid, sl in (d.get("draft_order") or {}).items():
+                if uid in by_user:
+                    sm[by_user[uid]] = int(sl)
+        teams = int(ds.get("teams") or len(rosters))
+        typ, rev = d.get("type") or "linear", int(ds.get("reversal_round") or 0)
+        if sm:
+            counts["order_set"] += 1
+        picks = []
+        for pk in _picks_held(me, rosters, traded, year, rounds):
+            orig, rnd = pk["original_roster"], pk["round"]
+            label, overall = None, None
+            if orig in sm:
+                flip = typ == "snake" and rnd % 2 == 0
+                if rev and rnd >= rev:
+                    flip = not flip
+                pos = teams + 1 - sm[orig] if flip else sm[orig]
+                label, overall = f"{rnd}.{pos:02d}", (rnd - 1) * teams + pos
+            picks.append({"round": rnd, "label": label or f"Rd {rnd}", "overall": overall, "set": label is not None,
+                          "from": None if orig == me else tname.get(orig, f"Team {orig}")})
+        picks.sort(key=lambda x: (x["round"], x["overall"] or 999))
+        counts["picks"] += len(picks)
+        counts["firsts"] += sum(1 for x in picks if x["round"] == 1)
+        if not picks:
+            counts["no_picks"] += 1
+        # position depth vs what you start
+        slots = [x for x in (lg.get("roster_positions") or []) if x not in ("BN", "IR", "TAXI")]
+        superflex = "SUPER_FLEX" in slots
+        roster = [players_db[str(x)] for x in (my.get("players") or []) if str(x) in players_db]
+        depth = []
+        for pos in [x for x in ("QB", "RB", "WR", "TE") if x in league_positions(lg)]:
+            demand = sum(1 for x in slots if x == pos) + sum(0.5 for x in slots if x != pos and pos in SLOT_ELIGIBILITY.get(x, []) and len(SLOT_ELIGIBILITY.get(x, [])) > 1)
+            have = sum(1 for p in roster if p.get("position") == pos)
+            want = demand + (2 if pos == "QB" and superflex else 1)       # starters + normal depth
+            diff = round(have - want, 1)
+            status = "deep" if diff >= 2 else "thin" if diff <= -1 else "ok"
+            depth.append({"position": pos, "have": have, "start": round(demand, 1), "want": round(want, 1),
+                          "diff": diff, "status": status})
+        deep = [x["position"] for x in depth if x["status"] == "deep"]
+        thin = [x["position"] for x in depth if x["status"] == "thin"]
+        results.append({"order": order, "league": lg["name"], "team": tname.get(me), "draft_year": year,
+                        "draft_status": d.get("status") or "not created", "start_time": start, "days": days,
+                        "draft_type": typ if d else None, "rounds": rounds, "order_set": bool(sm),
+                        "picks": picks, "firsts": sum(1 for x in picks if x["round"] == 1),
+                        "depth": depth, "deep": deep, "thin": thin,
+                        "skip": deep, "advice": (f"Deep at {', '.join(deep)} — don't spend early picks there" if deep else "")
+                                                + ("; " if deep and thin else "") + (f"thin at {', '.join(thin)}" if thin else "")})
+    return {"summary": {"leagues": len(results), **counts}, "results": results,
+            "note": "Deep = 2+ more than you start plus normal depth (1, or 2 at QB in superflex); thin = short of that. "
+                    "Draft dates and exact slots appear once Sleeper creates the next draft (usually after the league rolls over)."}

@@ -160,7 +160,7 @@ const dHead = (title, sub, right) => e('div', { className: 'card-header', style:
 // ── DRAFT PREP VIEW ───────────────────────────────────────────────────────────
 function DraftPrepView({ data }) {
   const [sort, setSort] = useState('league');
-  const [notesOnly, setNotesOnly] = useState(false);
+  const [notesF, setNotesF] = useState('all');   // all | has | none
   useNotesVersion();
   if (!data?.results?.length) return e(Alert, { type: 'info' }, e('p', null, 'No leagues found.'));
   const sm = data.summary || {};
@@ -175,16 +175,20 @@ function DraftPrepView({ data }) {
   };
   const sorted = sort === 'soon' ? [...data.results].sort((a, b) => (a.start_time || 9e15) - (b.start_time || 9e15) || a.order - b.order) : data.results;
   const nNotes = data.results.filter(r => Notes.has(r.league)).length;
-  const list = notesOnly ? sorted.filter(r => Notes.has(r.league)) : sorted;
+  const list = notesF === 'has' ? sorted.filter(r => Notes.has(r.league)) : notesF === 'none' ? sorted.filter(r => !Notes.has(r.league)) : sorted;
   return e('div', null,
     e('div', { className: 'stat-row' },
       e(StatTile, { value: sm.picks ?? 0, label: 'Picks Next Draft', color: 'var(--accent4)' }),
       e(StatTile, { value: sm.firsts ?? 0, label: '1st Rounders', color: 'var(--accent)' }),
       e(StatTile, { value: sm.within_30 ?? 0, label: 'Drafts ≤ 30 days', color: 'var(--accent3)' }),
       e(StatTile, { value: sm.no_picks ?? 0, label: 'Leagues, no picks', color: 'var(--accent2)' })),
-    e('div', { style: { display: 'flex', gap: 6, marginBottom: 10 } }, dPill(sort === 'league', 'League order', () => setSort('league')), dPill(sort === 'soon', 'Soonest draft', () => setSort('soon')),
-      dPill(notesOnly, `📝 Has notes (${nNotes})`, () => setNotesOnly(!notesOnly))),
-    notesOnly && !list.length && e(Alert, { type: 'info' }, e('p', null, 'No leagues have notes yet. Open “📝 Add notes” at the bottom of any league.')),
+    e('div', { style: { display: 'flex', gap: 6, marginBottom: 6 } }, dPill(sort === 'league', 'League order', () => setSort('league')), dPill(sort === 'soon', 'Soonest draft', () => setSort('soon'))),
+    e('div', { style: { display: 'flex', gap: 6, marginBottom: 10 } },
+      dPill(notesF === 'all', `All (${data.results.length})`, () => setNotesF('all')),
+      dPill(notesF === 'has', `📝 Has notes (${nNotes})`, () => setNotesF('has')),
+      dPill(notesF === 'none', `No notes (${data.results.length - nNotes})`, () => setNotesF('none'))),
+    notesF === 'has' && !list.length && e(Alert, { type: 'info' }, e('p', null, 'No leagues have notes yet. Open “📝 Add notes” at the bottom of any league.')),
+    notesF === 'none' && !list.length && e(Alert, { type: 'success' }, e('p', null, 'Every league has notes.')),
     list.map(r => { const w = when(r); return e(Card, { key: r.league },
       dHead(e('span', null, r.league, Notes.has(r.league) ? ' 📝' : ''), `${r.team} · ${r.draft_year} draft${r.order_set ? ' · order set' : ''}${r.window ? ` · ${r.window}` : ''}`,
         e('span', { style: { fontSize: 11, fontWeight: 700, color: w.c, whiteSpace: 'nowrap' } }, w.t)),

@@ -94,7 +94,7 @@ function PowerRankingsView({ data }) {
           e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.3rem', color: 'var(--text3)', lineHeight: 1 } }, r.power_rank),
           arrow(d)),
         e('div', { style: { flex: 1, minWidth: 0 } },
-          e('div', { style: { fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.league),
+          e('div', { style: { fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.league, ' ', e(NoteIcon, { league: r.league })),
           e('div', { style: { fontSize: 11, color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${r.team} · #${r.rank}/${r.total_teams}${r.in_playoffs ? ' · playoff spot' : ''}`)),
         e('div', { style: { textAlign: 'center', minWidth: 54 } },
           e('div', { style: { fontSize: 13, fontWeight: 700, color: recColor(r.win_pct) } }, r.record),
@@ -301,11 +301,13 @@ function DeepDiveView({ data }) {
   );
 
   return e('div', null,
+    // ── notes (shared with Draft Prep; saved on this device) ──
+    e(Card, null, e(NotesBlock, { league: data.league.name })),
     // ── header ──
     e(Card, { borderColor: data.tier_color },
       e('div', { className: 'card-header' },
         e('div', null,
-          e('div', { className: 'card-title', style: { fontSize: 17 } }, data.league.name),
+          e('div', { className: 'card-title', style: { fontSize: 17 } }, data.league.name, ' ', e(NoteIcon, { league: data.league.name })),
           e('div', { className: 'card-subtitle' }, `${data.team} · ${data.league.format}`)
         ),
         e('div', { style: { textAlign: 'right' } },
@@ -588,7 +590,7 @@ function PlayoffPictureView({ data }) {
       bigMove(r),
       e('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
         e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } }, r.league),
-        moveTag(r), chip(r.clinch)),
+        e(NoteIcon, { league: r.league }), moveTag(r), chip(r.clinch)),
       e('div', { style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
         `${r.team} · ${r.record} · #${r.rank}/${r.total_teams}${!r.this_week && r.next && r.next.opp ? ` · next vs ${r.next.opp}` : ''}${r.next && r.next.swing >= 20 ? ' 🔥' : ''}`),
       clLine(r.clinch) && e('div', { style: { fontSize: 11, color: CL[r.clinch.code][1], lineHeight: 1.3, marginTop: 1 } }, clLine(r.clinch)),

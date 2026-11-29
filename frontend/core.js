@@ -235,6 +235,117 @@ function WeekSheet({ week, currentWeek, onPick, onClose }) {
     e('div', { className: 'sheet-note' }, `Blue outline = this week (${currentWeek}). Every feature uses the week you pick here.`));
 }
 
+// ── LEAGUE NOTES (saved on this device; export/import in Settings) ───────────
+// { [league name]: { draft, trades, general, at } } per Sleeper username. Keyed by league NAME so notes survive
+// Sleeper's yearly rollover (each new season gets a new league id).
+const NOTE_FIELDS = [['draft', '🎯 Draft', 'Targets, players to avoid, pick plans'],
+                     ['trades', '🔁 Trades', 'Who to target, what managers want, offers made'],
+                     ['general', '📝 General', 'League quirks, rule notes, anything else']];
+const notesKey = () => `notes.${(store.get('username', '') || 'me').toLowerCase()}`;
+const noteId = league => String(league || '').trim().toLowerCase();
+const Notes = {
+  all() { return store.get(notesKey(), {}); },
+  get(league) { return this.all()[noteId(league)] || null; },
+  has(league) { const n = this.get(league); return !!(n && NOTE_FIELDS.some(([k]) => (n[k] || '').trim())); },
+  set(league, field, text) {
+    const all = this.all(), id = noteId(league);
+    const n = { ...(all[id] || {}), [field]: text, at: Date.now(), name: String(league || '').trim() };
+    if (NOTE_FIELDS.every(([k]) => !(n[k] || '').trim())) delete all[id]; else all[id] = n;
+    store.set(notesKey(), all);
+    window.dispatchEvent(new CustomEvent('ff:notes-changed', { detail: { id } }));
+  },
+};
+// re-render when notes change anywhere (editor in one screen, icon in another)
+function useNotesVersion() {
+  const [v, setV] = useState(0);
+  useEffect(() => { const h = () => setV(x => x + 1); window.addEventListener('ff:notes-changed', h); return () => window.removeEventListener('ff:notes-changed', h); }, []);
+  return v;
+}
+
+function NotesEditor({ league, compact }) {
+  useNotesVersion();
+  const n = Notes.get(league) || {};
+  const [draft, setDraft] = useState(() => Object.fromEntries(NOTE_FIELDS.map(([k]) => [k, n[k] || ''])));
+  useEffect(() => { setDraft(Object.fromEntries(NOTE_FIELDS.map(([k]) => [k, (Notes.get(league) || {})[k] || '']))); }, [league]);
+  const save = k => { if ((draft[k] || '') !== ((Notes.get(league) || {})[k] || '')) Notes.set(league, k, draft[k]); };
+  return e('div', null,
+    NOTE_FIELDS.map(([k, label, ph]) => e('div', { key: k, style: { marginBottom: 8 } },
+      e('div', { style: { fontSize: 11, fontWeight: 800, color: 'var(--text2)', marginBottom: 3 } }, label),
+      e('textarea', { value: draft[k], placeholder: ph, rows: compact ? 2 : 3,
+        onChange: ev => setDraft({ ...draft, [k]: ev.target.value }), onBlur: () => save(k),
+        style: { width: '100%', boxSizing: 'border-box', resize: 'vertical', fontSize: 16, lineHeight: 1.35, padding: '8px 10px',
+                 borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface2)', color: 'var(--text)', fontFamily: 'inherit' } }))),
+    n.at && e('div', { style: { fontSize: 10, color: 'var(--text3)' } },
+      `Saved on this device · edited ${new Date(n.at).toLocaleDateString([], { month: 'short', day: 'numeric' })}`));
+}
+
+// collapsible notes block for a league card (opens by itself when the league already has notes)
+function NotesBlock({ league }) {
+  useNotesVersion();
+  const has = Notes.has(league);
+  return e('details', { open: has, style: { marginTop: 8, borderTop: '1px solid var(--border)', paddingTop: 6 } },
+    e('summary', { style: { cursor: 'pointer', fontSize: 12, fontWeight: 700, color: has ? 'var(--accent3)' : 'var(--text3)' } }, has ? '📝 Notes' : '📝 Add notes'),
+    e('div', { style: { marginTop: 6 } }, e(NotesEditor, { league, compact: true })));
+}
+
+// 📝 icon for list screens: only shows when the league has notes; tap to read/edit in a sheet
+function NoteIcon({ league }) {
+  useNotesVersion();
+  const [open, setOpen] = useState(false);
+  if (!Notes.has(league)) return null;
+  return e('span', { onClick: ev => ev.stopPropagation() },
+    e('span', { role: 'button', 'aria-label': 'Notes', onClick: () => setOpen(true), style: { cursor: 'pointer', fontSize: 13, flexShrink: 0 } }, '📝'),
+    open && e(Sheet, { onClose: () => setOpen(false) },
+      e('div', { className: 'sheet-title' }, league),
+      e('div', { className: 'sheet-section' }, e(NotesEditor, { league }))));
+}
+
+async function exportNotes() {
+  const all = Notes.all(), n = Object.keys(all).length;
+  const blob = new Blob([JSON.stringify({ app: 'fantasy-manager-notes', version: 1, user: store.get('username', ''), exported: new Date().toISOString(), notes: all }, null, 2)], { type: 'application/json' });
+  const name = `fantasy-notes-${new Date().toISOString().slice(0, 10)}.json`;
+  try {
+    const file = new File([blob], name, { type: 'application/json' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Fantasy Manager notes' }); return n; }
+  } catch (ex) { if (ex && ex.name === 'AbortError') return null; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  return n;
+}
+function importNotes(text) {
+  const parsed = JSON.parse(text);
+  const incoming = parsed && parsed.notes && typeof parsed.notes === 'object' ? parsed.notes : null;
+  if (!incoming) throw new Error('That file isn’t a Fantasy Manager notes export.');
+  const all = Notes.all(); let added = 0, updated = 0;
+  Object.entries(incoming).forEach(([id, n]) => {
+    if (!n || typeof n !== 'object') return;
+    if (!all[id]) { all[id] = n; added++; }
+    else if ((n.at || 0) > (all[id].at || 0)) { all[id] = n; updated++; }     // newer edit wins
+  });
+  store.set(notesKey(), all);
+  window.dispatchEvent(new CustomEvent('ff:notes-changed', { detail: {} }));
+  return { added, updated };
+}
+
+function NotesBackup() {
+  const [msg, setMsg] = useState(null);
+  const fileRef = useRef(null);
+  const count = Object.keys(Notes.all()).length;
+  return e('div', { className: 'sheet-section' },
+    e('div', { style: { fontSize: 13, fontWeight: 700, marginBottom: 6 } }, `📝 League notes (${count})`),
+    e('div', { style: { display: 'flex', gap: 8 } },
+      e('button', { className: 'secondary', style: { flex: 1 }, disabled: !count,
+        onClick: async () => { const n = await exportNotes(); if (n != null) setMsg(`Exported notes for ${n} league${n === 1 ? '' : 's'}.`); } }, 'Export'),
+      e('button', { className: 'secondary', style: { flex: 1 }, onClick: () => fileRef.current && fileRef.current.click() }, 'Import'),
+      e('input', { ref: fileRef, type: 'file', accept: '.json,application/json,text/plain', style: { display: 'none' },
+        onChange: ev => { const f = ev.target.files && ev.target.files[0]; if (!f) return;
+          f.text().then(t => { const r = importNotes(t); setMsg(`Imported: ${r.added} new, ${r.updated} updated. Newer edits were kept.`); })
+                 .catch(ex => setMsg(ex.message || 'Could not read that file.'));
+          ev.target.value = ''; } })),
+    msg && e('div', { style: { fontSize: 12, color: 'var(--accent)', marginTop: 6 } }, msg),
+    e('div', { className: 'sheet-note' }, 'Notes are saved only on this device. Export to back them up (save to Files or send to yourself); Import restores them.'));
+}
+
 function SettingsSheet({ username, me, onSave, onClearCache, onClose }) {
   const [name, setName] = useState(username || '');
   const [busy, setBusy] = useState(false);
@@ -255,6 +366,7 @@ function SettingsSheet({ username, me, onSave, onClearCache, onClose }) {
           e('button', { className: 'primary', onClick: save, disabled: busy }, busy ? '…' : 'Save')),
         err && e('div', { style: { color: 'var(--accent2)', fontSize: 13, marginTop: 8 } }, err),
         me && e('div', { className: 'sheet-note' }, `Signed in as ${me.display_name} · ${me.leagues} leagues in ${me.season}`))),
+    e(NotesBackup),
     e('div', { className: 'sheet-section' },
       e('button', { className: 'secondary', style: { width: '100%' }, onClick: () => { onClearCache(); onClose(); } }, 'Clear saved results'),
       e('div', { className: 'sheet-note' }, 'Results are kept while the app is open so switching tabs is instant. Pull fresh data with ↻ on any screen.')),

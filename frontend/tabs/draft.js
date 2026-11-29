@@ -160,6 +160,8 @@ const dHead = (title, sub, right) => e('div', { className: 'card-header', style:
 // ── DRAFT PREP VIEW ───────────────────────────────────────────────────────────
 function DraftPrepView({ data }) {
   const [sort, setSort] = useState('league');
+  const [notesOnly, setNotesOnly] = useState(false);
+  useNotesVersion();
   if (!data?.results?.length) return e(Alert, { type: 'info' }, e('p', null, 'No leagues found.'));
   const sm = data.summary || {};
   const DC = { deep: 'var(--accent4)', thin: 'var(--accent2)', ok: 'var(--text3)' };
@@ -171,16 +173,20 @@ function DraftPrepView({ data }) {
     const days = Math.round(r.days);
     return { t: days < 0 ? `${d} · started` : days === 0 ? `${d} · today` : `${d} · in ${days}d`, c: days <= 7 ? 'var(--accent2)' : days <= 30 ? 'var(--accent3)' : 'var(--text2)' };
   };
-  const list = sort === 'soon' ? [...data.results].sort((a, b) => (a.start_time || 9e15) - (b.start_time || 9e15) || a.order - b.order) : data.results;
+  const sorted = sort === 'soon' ? [...data.results].sort((a, b) => (a.start_time || 9e15) - (b.start_time || 9e15) || a.order - b.order) : data.results;
+  const nNotes = data.results.filter(r => Notes.has(r.league)).length;
+  const list = notesOnly ? sorted.filter(r => Notes.has(r.league)) : sorted;
   return e('div', null,
     e('div', { className: 'stat-row' },
       e(StatTile, { value: sm.picks ?? 0, label: 'Picks Next Draft', color: 'var(--accent4)' }),
       e(StatTile, { value: sm.firsts ?? 0, label: '1st Rounders', color: 'var(--accent)' }),
       e(StatTile, { value: sm.within_30 ?? 0, label: 'Drafts ≤ 30 days', color: 'var(--accent3)' }),
       e(StatTile, { value: sm.no_picks ?? 0, label: 'Leagues, no picks', color: 'var(--accent2)' })),
-    e('div', { style: { display: 'flex', gap: 6, marginBottom: 10 } }, dPill(sort === 'league', 'League order', () => setSort('league')), dPill(sort === 'soon', 'Soonest draft', () => setSort('soon'))),
+    e('div', { style: { display: 'flex', gap: 6, marginBottom: 10 } }, dPill(sort === 'league', 'League order', () => setSort('league')), dPill(sort === 'soon', 'Soonest draft', () => setSort('soon')),
+      dPill(notesOnly, `📝 Has notes (${nNotes})`, () => setNotesOnly(!notesOnly))),
+    notesOnly && !list.length && e(Alert, { type: 'info' }, e('p', null, 'No leagues have notes yet. Open “📝 Add notes” at the bottom of any league.')),
     list.map(r => { const w = when(r); return e(Card, { key: r.league },
-      dHead(r.league, `${r.team} · ${r.draft_year} draft${r.order_set ? ' · order set' : ''}${r.window ? ` · ${r.window}` : ''}`,
+      dHead(e('span', null, r.league, Notes.has(r.league) ? ' 📝' : ''), `${r.team} · ${r.draft_year} draft${r.order_set ? ' · order set' : ''}${r.window ? ` · ${r.window}` : ''}`,
         e('span', { style: { fontSize: 11, fontWeight: 700, color: w.c, whiteSpace: 'nowrap' } }, w.t)),
       // picks: the next draft plus the two after it, one row per year (same year colors as All Draft Picks)
       e('div', { style: { marginBottom: 8 } }, [{ year: r.draft_year, picks: r.picks }, ...(r.later || [])].map((y, yi) => {
@@ -231,7 +237,8 @@ function DraftPrepView({ data }) {
             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', opacity: pl.taxi || pl.ir ? 0.75 : 1 } },
           `${pl.starter ? '★' : ''}${pl.name}${pl.age ? ` ${pl.age}` : ''}${pl.taxi ? ' T' : pl.ir ? ' IR' : ''}`)))))),
     
-      r.advice && e('div', { style: { fontSize: 11, color: 'var(--text2)', marginTop: 6 } }, r.advice)); }),
+      r.advice && e('div', { style: { fontSize: 11, color: 'var(--text2)', marginTop: 6 } }, r.advice),
+      e(NotesBlock, { league: r.league })); }),
     e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 4 } }, '~1.04 = projected slot · ★ = in your lineup · T = taxi · ',
       e('span', { style: { color: PC2.past } }, 'past age cliff'), ' · ', e('span', { style: { color: PC2.near } }, 'near it'), ' · ', e('span', { style: { color: PC2.young } }, '24 or under')),
     dNote(data.note));

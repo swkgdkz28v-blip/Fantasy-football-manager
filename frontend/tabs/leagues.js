@@ -29,7 +29,7 @@ function LeagueSheetView({ data }) {
     rows.map(r => e('div', { key: r.league, style: { padding: '10px 12px', background: 'var(--surface)', border: '1px solid var(--border)', borderLeft: `3px solid ${r.needs.some(n => n.critical) ? 'var(--accent2)' : r.needs.length ? 'var(--accent3)' : 'var(--accent)'}`, borderRadius: 8, marginBottom: 6 } },
       e('div', { style: { display: 'flex', alignItems: 'baseline', gap: 10 } },
         e('div', { style: { flex: 1, minWidth: 0 } },
-          e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.league),
+          e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.league, ' ', e(NoteIcon, { league: r.league })),
           e('div', { style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.team)),
         e('div', { style: { textAlign: 'right', minWidth: 46 } },
           e('div', { style: { fontSize: 14, fontWeight: 800, color: recColor(r.win_pct) } }, r.record),

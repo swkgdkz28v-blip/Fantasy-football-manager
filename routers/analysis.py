@@ -5264,27 +5264,34 @@ async def get_closest_games(req: UserRequest):
             result = "W" if diff > 0 else "L" if diff < 0 else "T"
         else:
             result = "Leading" if diff > 0 else "Trailing" if diff < 0 else "Tied"
-        games.append({"order": order, "league_id": lg["league_id"], "league": lg["name"],
+        # how close the game ENDS: actual final score, or the projected final (live/not started)
+        f_my, f_op = (my_pts, op_pts) if done else (my_exp, op_exp)
+        fdiff = round(f_my - f_op, 2)
+        status = "final" if done else "live" if (my_pts or op_pts or my_live or op_live) else "proj"
+        games.append({"fin_my": round(f_my, 2), "fin_opp": round(f_op, 2), "fdiff": fdiff, "fmargin": abs(fdiff), "status": status,
+                      "order": order, "league_id": lg["league_id"], "league": lg["name"],
                       "my_team": _team_name(my, league_users, user.get("display_name", "")),
                       "opponent": _team_name(opp_r, league_users, "Opponent"),
                       "my_points": my_pts, "opp_points": op_pts, "diff": diff, "margin": abs(diff),
                       "final": done, "result": result, "started": bool(my_pts or op_pts),
                       "my_left": {"live": my_live, "pre": my_pre}, "opp_left": {"live": op_live, "pre": op_pre},
                       "my_players": my_rows, "opp_players": op_rows, "my_exp": my_exp, "opp_exp": op_exp})
-    games.sort(key=lambda g: (g["margin"], g["order"]))
+    games.sort(key=lambda g: (g["fmargin"], g["order"]))
     fin = [g for g in games if g["final"]]
     return {
         "username": req.username, "week": week,
         "summary": {"games": len(games), "wins": sum(g["result"] == "W" for g in games),
                     "losses": sum(g["result"] == "L" for g in games), "ties": sum(g["result"] == "T" for g in games),
-                    "in_progress": len(games) - len(fin),
-                    "not_started": sum(not g["started"] for g in games),
-                    "within_5": sum(g["started"] and g["margin"] < 5 for g in games),
-                    "within_10": sum(g["started"] and g["margin"] < 10 for g in games),
-                    "blowouts": sum(g["margin"] >= 40 for g in games),
+                    "proj_wins": sum(g["fdiff"] > 0 for g in games), "proj_losses": sum(g["fdiff"] < 0 for g in games),
+                    "in_progress": sum(g["status"] == "live" for g in games),
+                    "not_started": sum(g["status"] == "proj" for g in games),
+                    "within_5": sum(g["fmargin"] < 5 for g in games),
+                    "within_10": sum(g["fmargin"] < 10 for g in games),
+                    "blowouts": sum(g["fmargin"] >= 40 for g in games),
                     "close_losses": sum(g["result"] == "L" and g["margin"] < 5 for g in fin)},
         "games": games,
-        "note": "Ordered by current margin. Live games can still move; under each score you'll see how many starters are playing now or yet to play.",
+        "note": "Ordered by final margin: the actual final score for finished games, the projected final for live and "
+                "not-started games (actual points for finished players, live-updated for players in a game, projection for the rest).",
     }
 
 

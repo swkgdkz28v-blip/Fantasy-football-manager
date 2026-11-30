@@ -426,9 +426,23 @@ function WeekReviewView({ data }) {
 }
 
 // ── TODAY TAB LIST ───────────────────────────────────────────────────────
+// ── PER-PLAYER BREAKDOWN (Week Record + Closest Games) ───────────────────────
+const PB_STATE = { final: ['✅', 'var(--text2)'], live: ['🔴', 'var(--accent4)'], pre: ['⏳', 'var(--text3)'] };
+const playerSide = (title, players, total) => e('div', { style: { flex: 1, minWidth: 0 } },
+  e('div', { style: { fontSize: 10, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--text3)', marginBottom: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${title} · ${total.toFixed(1)}`),
+  (players || []).map((p, i) => {
+    const [icon, c] = PB_STATE[p.state] || PB_STATE.pre;
+    return e('div', { key: i, style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, padding: '4px 0', borderBottom: '1px solid var(--border)' } },
+      e('span', { style: { width: 16 } }, icon),
+      e('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.name),
+      e('span', { style: { color: c, whiteSpace: 'nowrap', textAlign: 'right' } },
+        p.state === 'final' ? `${p.actual.toFixed(1)}` : p.state === 'live' ? `${p.actual.toFixed(1)} → ${p.used}` : `${p.proj}`));
+  }));
+
 // ── CLOSEST GAMES VIEW ────────────────────────────────────────────────────────
 function ClosestGamesView({ data }) {
   const [filter, setFilter] = useState('all');
+  const [open, setOpen] = useState(null);
   if (!data?.games?.length) return e(Alert, { type: 'info' }, e('p', null, 'No matchups found for this week.'));
   const sm = data.summary || {};
   const BANDS = [[5, 'Nail-biters · under 5'], [10, 'Close · 5–10'], [20, 'Comfortable · 10–20'], [40, 'Clear · 20–40'], [Infinity, 'Blowouts · 40+']];
@@ -438,7 +452,7 @@ function ClosestGamesView({ data }) {
   const col = g => g.diff > 0 ? 'var(--accent)' : g.diff < 0 ? 'var(--accent2)' : 'var(--text2)';
   const left = x => x.live + x.pre ? `${x.live ? `${x.live} playing` : ''}${x.live && x.pre ? ' · ' : ''}${x.pre ? `${x.pre} to play` : ''}` : 'done';
   const pill = (on, label, onClick) => e('button', { onClick, style: { flex: 1, padding: '7px 4px', fontSize: 12, fontWeight: 700, borderRadius: 8, border: `1px solid ${on ? 'var(--accent)' : 'var(--border)'}`, background: on ? 'var(--surface2)' : 'transparent', color: on ? 'var(--text)' : 'var(--text3)' } }, label);
-  const row = (g, rank) => e('div', { key: g.league_id, style: { background: 'var(--surface)', border: '1px solid var(--border)', borderLeft: `4px solid ${col(g)}`, borderRadius: 10, padding: '9px 12px', marginBottom: 6 } },
+  const row = (g, rank) => e('div', { key: g.league_id, onClick: () => setOpen(open === g.league_id ? null : g.league_id), style: { background: 'var(--surface)', border: '1px solid var(--border)', borderLeft: `4px solid ${col(g)}`, borderRadius: 10, padding: '9px 12px', marginBottom: 6, cursor: 'pointer' } },
     e('div', { style: { display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'baseline' } },
       e('div', { style: { fontSize: 13, fontWeight: 700, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
         e('span', { style: { color: 'var(--text3)', marginRight: 6 } }, `#${rank}`), g.league),
@@ -454,7 +468,11 @@ function ClosestGamesView({ data }) {
       e('div', { style: { flex: 1, minWidth: 0, textAlign: 'right' } },
         e('div', { style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, g.opponent),
         e('div', { style: { fontSize: 18, fontWeight: 800, color: g.diff <= 0 ? 'var(--text)' : 'var(--text2)' } }, g.opp_points.toFixed(2)),
-        !g.final ? e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, left(g.opp_left)) : null)));
+        !g.final ? e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, left(g.opp_left)) : null)),
+    // tap a game: each starter's points, same as Week Record (✅ final · 🔴 live: so far → expected · ⏳ projection)
+    open === g.league_id && g.my_players && e('div', { style: { display: 'flex', gap: 12, marginTop: 8, paddingTop: 6, borderTop: '1px solid var(--border)' } },
+      playerSide('You', g.my_players, g.final ? g.my_points : g.my_exp), playerSide(g.opponent, g.opp_players, g.final ? g.opp_points : g.opp_exp)),
+    open !== g.league_id && e('div', { style: { fontSize: 9, color: 'var(--text3)', textAlign: 'center', marginTop: 4 } }, 'tap for player scores'));
   let lo = 0, rank = 0; const out = [];
   BANDS.forEach(([hi, label]) => {
     const band = games.filter(g => g.margin >= lo && g.margin < hi); lo = hi;

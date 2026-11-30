@@ -5198,28 +5198,50 @@ async def get_closest_games(req: UserRequest):
     user_id = user["user_id"]
     week = req.week or current_week
     week_completed = week < current_week
-    fetched, stats_array, schedule, clock = await asyncio.gather(
+    fetched, stats_array, schedule, clock, proj_array = await asyncio.gather(
         asyncio.gather(*[asyncio.gather(get_rosters(lg["league_id"]), get_league_users(lg["league_id"]),
                                         get_matchups(lg["league_id"], week)) for lg in leagues]),
         get_stats(season, week), get_schedule(season, week),
-        get_game_clock() if week >= current_week else _none())
+        get_game_clock() if week >= current_week else _none(), get_projections(season, week))
     stats_map = build_stats_map(stats_array)
     _state, clock = _game_state_fn(week, week_completed, schedule, clock, stats_map, players_db)
 
     def state(pid, pts):
         return _state(pid, (players_db.get(pid) or {}).get("team"), pts)
 
-    def side(m):
+    def side(m, proj_map):
+        """Score so far plus a per-starter breakdown, same rules as Week Record: final → actual points ·
+        live → actual so far + projection × share of game left · pre → projection."""
         pts_map = m.get("players_points") or {}
         live = pre = 0
+        rows = []
+        exp = 0.0
         for pid in (m.get("starters") or []):
             pid = str(pid)
             if not pid or pid == "0":
                 continue
-            s = state(pid, pts_map.get(pid) or 0)
-            live += s == "live"
-            pre += s == "pre"
-        return round(float(m.get("custom_points") or m.get("points") or 0), 2), live, pre
+            p = players_db.get(pid) or {}
+            actual = float(pts_map.get(pid) or 0)
+            proj = float(proj_map.get(pid, 0) or 0)
+            s = state(pid, actual)
+            if s == "final":
+                used = actual
+            elif s == "live":
+                live += 1
+                c = clock.get(p.get("team")) if clock else None
+                frac = c.get("played") if c and c.get("state") == "in" else None
+                if frac is None:
+                    snaps = (stats_map.get(pid) or {}).get("tm_off_snp") or 0
+                    frac = min(max(snaps / 64.0, 0.05), 0.97) if snaps else None
+                left = min(max(proj - actual, 0.0), proj * 0.5) if frac is None else max(proj * (1 - frac), 0.0)
+                used = actual + left
+            else:
+                pre += 1
+                used = proj
+            exp += used
+            rows.append({"name": player_name(p) or pid, "position": p.get("position"), "team": p.get("team"),
+                         "state": s, "proj": round(proj, 1), "actual": round(actual, 2), "used": round(used, 1)})
+        return round(float(m.get("custom_points") or m.get("points") or 0), 2), live, pre, rows, round(exp, 2)
 
     games = []
     for order, (lg, (rosters, league_users, matchups)) in enumerate(zip(leagues, fetched)):
@@ -5233,8 +5255,9 @@ async def get_closest_games(req: UserRequest):
         if not om:
             continue
         opp_r = next((r for r in rosters if r["roster_id"] == om["roster_id"]), None)
-        my_pts, my_live, my_pre = side(mm)
-        op_pts, op_live, op_pre = side(om)
+        proj_map = build_proj_map(proj_array, lg.get("scoring_settings") or {})
+        my_pts, my_live, my_pre, my_rows, my_exp = side(mm, proj_map)
+        op_pts, op_live, op_pre, op_rows, op_exp = side(om, proj_map)
         done = week_completed or not (my_live or my_pre or op_live or op_pre)
         diff = round(my_pts - op_pts, 2)
         if done:
@@ -5246,7 +5269,8 @@ async def get_closest_games(req: UserRequest):
                       "opponent": _team_name(opp_r, league_users, "Opponent"),
                       "my_points": my_pts, "opp_points": op_pts, "diff": diff, "margin": abs(diff),
                       "final": done, "result": result, "started": bool(my_pts or op_pts),
-                      "my_left": {"live": my_live, "pre": my_pre}, "opp_left": {"live": op_live, "pre": op_pre}})
+                      "my_left": {"live": my_live, "pre": my_pre}, "opp_left": {"live": op_live, "pre": op_pre},
+                      "my_players": my_rows, "opp_players": op_rows, "my_exp": my_exp, "opp_exp": op_exp})
     games.sort(key=lambda g: (g["margin"], g["order"]))
     fin = [g for g in games if g["final"]]
     return {

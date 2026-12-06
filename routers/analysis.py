@@ -5888,6 +5888,40 @@ WX_PENALTY = {"bad": {"QB": 0.25, "WR": 0.10, "TE": 0.10, "K": 0.10},
               "moderate": {"QB": 0.125, "WR": 0.05, "TE": 0.05, "K": 0.05}}
 WX_POS = ("QB", "WR", "TE", "K")
 _HEAVY_RAIN_CODES = {65, 67, 82}
+_THUNDER_CODES = {95, 96, 99}
+_CODE_TEXT = {51: "drizzle", 53: "drizzle", 55: "heavy drizzle", 61: "light rain", 63: "rain", 65: "heavy rain",
+              66: "freezing rain", 67: "heavy freezing rain", 71: "light snow", 73: "snow", 75: "heavy snow", 77: "snow grains",
+              80: "rain showers", 81: "heavy showers", 82: "violent showers", 85: "snow showers", 86: "heavy snow showers",
+              95: "thunderstorms", 96: "thunderstorms with hail", 99: "thunderstorms with hail"}
+
+
+def _espn_level(text):
+    """Backstop from ESPN's game conditions text: thunder/heavy/snow → bad, rain/showers/drizzle → moderate."""
+    t = (text or "").lower()
+    if not t:
+        return None
+    if any(w in t for w in ("thunder", "heavy", "snow", "sleet", "blizzard", "hail")):
+        return "bad"
+    if any(w in t for w in ("rain", "shower", "drizzle", "storm")):
+        return "moderate"
+    return None
+
+
+def _wx_merge(wx, conditions):
+    """Use the stronger of the weather model and ESPN's conditions text."""
+    rank = {"clear": 0, "moderate": 1, "bad": 2}
+    el = _espn_level(conditions)
+    if not wx:
+        if not el:
+            return None
+        wx = {"level": "clear", "summary": "", "wind": None, "gust": None, "temp": None, "rain_in": None, "snow_in": None}
+    wx = dict(wx)
+    if conditions:
+        wx["conditions"] = conditions
+    if el and rank[el] > rank.get(wx.get("level"), 0):
+        wx["level"] = el
+        wx["summary"] = f"{conditions} (ESPN)" + (f" · model: {wx['summary']}" if wx.get("summary") else "")
+    return wx
 _SNOW_CODES = {71, 73, 75, 77, 85, 86}
 _RAIN_CODES = {51, 53, 55, 56, 57, 61, 63, 66, 80, 81}
 
@@ -5920,28 +5954,31 @@ def _wx_classify(hourly, kickoff_utc):
     times = hourly.get("time") or []
     if not times:
         return None
-    start = kickoff_utc.replace(minute=0, second=0, microsecond=0)
+    start = kickoff_utc.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)   # include the hour before kickoff (wet field)
     idx = []
     for i, t in enumerate(times):
         try:
             dt = datetime.fromisoformat(t).replace(tzinfo=timezone.utc)
         except Exception:
             continue
-        if start <= dt <= start + timedelta(hours=3):
+        if start <= dt <= start + timedelta(hours=4):
             idx.append(i)
     if not idx:
         return None
     col = lambda k: [float((hourly.get(k) or [0] * len(times))[i] or 0) for i in idx]
     wind, gust, temp = max(col("wind_speed_10m")), max(col("wind_gusts_10m")), min(col("temperature_2m"))
-    rain_hr = max(r + s for r, s in zip(col("rain"), col("showers")))
-    rain_tot = sum(col("rain")) + sum(col("showers"))
+    # rain: the larger of rain+showers and total precipitation (the model splits them inconsistently)
+    rain_each = [max(r + s, pr) for r, s, pr in zip(col("rain"), col("showers"), col("precipitation"))]
+    rain_hr, rain_tot = max(rain_each), sum(rain_each)
     snow = sum(col("snowfall"))
     codes = {int(c) for c in col("weather_code")}
+    thunder = bool(codes & _THUNDER_CODES)
     heavy_rain = rain_hr >= 0.15 or rain_tot >= 0.30 or bool(codes & _HEAVY_RAIN_CODES)
     snowing = snow >= 0.1 or bool(codes & _SNOW_CODES)
-    raining = rain_hr >= 0.02 or rain_tot >= 0.05 or bool(codes & _RAIN_CODES)
+    raining = rain_hr >= 0.01 or rain_tot >= 0.03 or bool(codes & _RAIN_CODES)
     why = []
     if wind > 15: why.append(f"{round(wind)} mph wind")
+    if thunder: why.append("thunderstorms")
     if heavy_rain: why.append("heavy rain")
     if snowing: why.append("snow")
     if why:
@@ -5951,8 +5988,9 @@ def _wx_classify(hourly, kickoff_utc):
         if raining: why.append("rain")
         level = "moderate" if why else "clear"
     if gust >= 25 and level != "clear": why.append(f"gusts {round(gust)}")
+    worst = max(codes) if codes else 0
     return {"level": level, "wind": round(wind), "gust": round(gust), "temp": round(temp),
-            "rain_in": round(rain_tot, 2), "snow_in": round(snow, 1),
+            "rain_in": round(rain_tot, 2), "snow_in": round(snow, 1), "model": _CODE_TEXT.get(worst, ""),
             "summary": ", ".join(why) if why else f"{round(temp)}°F, {round(wind)} mph wind"}
 
 
@@ -6000,13 +6038,14 @@ async def get_weather_watch(req: WeatherWatchRequest):
             row.update(level="pending", summary="Forecast not ready yet (more than 5 days out)")
         else:
             row["_q"] = (lat, lon, ko)
+            row["_cond"] = k.get("conditions") or ""
         games.append(row)
     fc = await asyncio.gather(*[get_weather(g["_q"][0], g["_q"][1], g["_q"][2].date().isoformat(),
                                             (g["_q"][2] + timedelta(hours=4)).date().isoformat()) for g in games if "_q" in g])
     it = iter(fc)
     for g in games:
         if "_q" in g:
-            wx = _wx_classify(next(it) or {}, g.pop("_q")[2])
+            wx = _wx_merge(_wx_classify(next(it) or {}, g.pop("_q")[2]), g.pop("_cond", ""))
             if wx:
                 g.update(wx)
             else:
@@ -6163,6 +6202,7 @@ async def get_weather_impact(req: WeatherImpactRequest):
                 row["level"] = "unknown"
             else:
                 row["_ko"] = ko
+                row["_cond"] = k.get("conditions") or ""
                 need.setdefault(home, []).append(ko)
             gl.append(row)
         games_by_week[w] = gl
@@ -6174,7 +6214,7 @@ async def get_weather_impact(req: WeatherImpactRequest):
     for w, gl in games_by_week.items():
         for g in gl:
             if "_ko" in g:
-                wx = _wx_classify(hist_by.get(g["home"]) or {}, g.pop("_ko"))
+                wx = _wx_merge(_wx_classify(hist_by.get(g["home"]) or {}, g.pop("_ko")), g.pop("_cond", ""))
                 g.update(wx or {"level": "unknown", "summary": "No weather data"})
     level_by_week = {w: {t: g for g in gl for t in (g["home"], g["away"])} for w, gl in games_by_week.items()}
     wx_weeks = [w for w in weeks if any(g.get("level") in ("bad", "moderate") for g in games_by_week[w])]
@@ -6187,7 +6227,7 @@ async def get_weather_impact(req: WeatherImpactRequest):
     out_weeks = []
     for w in weeks:
         packet = {"week": w, "final": w < last_done, "games": [
-            {k: g.get(k) for k in ("home", "away", "level", "summary", "wind", "gust", "temp", "rain_in", "snow_in")}
+            {k: g.get(k) for k in ("home", "away", "level", "summary", "wind", "gust", "temp", "rain_in", "snow_in", "model", "conditions")}
             for g in games_by_week[w] if g.get("level") in ("bad", "moderate")],
             "agg": {}, "swaps": {"n": 0, "helped": 0, "hurt": 0, "net": 0.0}}
         if w not in wx_weeks:

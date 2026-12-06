@@ -349,7 +349,9 @@ async def get_kickoffs(season: str, week: int) -> dict:
             for c in comp.get("competitors") or []:
                 ab = ((c.get("team") or {}).get("abbreviation") or "").upper()
                 teams[c.get("homeAway")] = ESPN_TO_SLEEPER.get(ab, ab)
+            wxe = ev.get("weather") or comp.get("weather") or {}
             info = {"kickoff": ev.get("date") or comp.get("date"), "indoor": venue.get("indoor"),
+                    "conditions": wxe.get("displayValue") or wxe.get("conditions") or "",
                     "venue": venue.get("fullName") or "", "home": teams.get("home"), "away": teams.get("away"),
                     "neutral": bool(comp.get("neutralSite"))}
             for t in teams.values():

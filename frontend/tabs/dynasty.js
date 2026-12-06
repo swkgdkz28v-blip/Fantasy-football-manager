@@ -509,6 +509,90 @@ function TradeFinderView({ data }) {
 }
 
 // ── PLAYOFF PICTURE VIEW ──────────────────────────────────────────────────────
+// ── WEATHER IMPACT (season review by position; finished weeks saved on this device) ──────────
+const wxiKey = user => `wximpact.${(user || store.get('username', '') || 'me').toLowerCase()}`;
+const WXI_MIN = 15;      // player-games needed before recommending a change
+function wxiLoad(user) { return store.get(wxiKey(user), { season: null, weeks: {} }); }
+function wxiBody({ username }) {
+  const c = wxiLoad(username);
+  return { have_weeks: Object.values(c.weeks || {}).filter(p => p.final).map(p => p.week) };
+}
+function WeatherImpactView({ data }) {
+  const [cache, setCache] = useState(null);
+  const [cleared, setCleared] = useState(false);
+  useEffect(() => {
+    if (!data || !data.weeks) return;
+    let c = wxiLoad(data.username);
+    if (c.season && String(c.season) !== String(data.season)) c = { season: data.season, weeks: {} };   // new season → start over
+    c.season = data.season;
+    (data.weeks || []).forEach(p => { c.weeks[p.week] = p; });
+    Object.keys(c.weeks).forEach(w => { if (+w > data.last_done) delete c.weeks[w]; });
+    store.set(wxiKey(data.username), c);
+    setCache(c);
+  }, [data]);
+  if (!data) return null;
+  if (cleared) return e(Alert, { type: 'info', title: 'History cleared' }, e('p', null, 'Tap ↻ at the top to rebuild it (the first run takes a minute).'));
+  if (!cache) return e(Loading);
+  const weeks = Object.values(cache.weeks || {}).sort((a, b) => a.week - b.week);
+  const POS = ['QB', 'WR', 'TE', 'K'];
+  // season totals by bucket/position, baseline = your starters in clear/dome games in those same weeks
+  const tot = { bad: {}, moderate: {}, clear: {} };
+  weeks.forEach(p => Object.entries(p.agg || {}).forEach(([b, byPos]) => Object.entries(byPos).forEach(([pos, a]) => {
+    const t = tot[b][pos] = tot[b][pos] || { n: 0, proj: 0, actual: 0 }; t.n += a.n; t.proj += a.proj; t.actual += a.actual; })));
+  const ratio = t => t && t.proj > 0 ? t.actual / t.proj : null;
+  const pen = data.penalties || { bad: {}, moderate: {} };
+  const effect = (b, pos) => { const r = ratio(tot[b][pos]), c = ratio(tot.clear[pos]); return r != null && c ? r / c - 1 : null; };
+  const rec = (b, pos) => {               // shrink toward the current penalty until the sample is big
+    const n = tot[b][pos]?.n || 0, m = effect(b, pos), cur = -(pen[b]?.[pos] || 0);
+    if (m == null || n < WXI_MIN) return null;
+    const blended = (n * m + WXI_MIN * cur) / (n + WXI_MIN);
+    return Math.max(-0.5, Math.min(0, Math.round(blended * 20) / 20));      // nearest 5%, never a bonus
+  };
+  const pct = x => x == null ? '—' : `${x > 0 ? '+' : ''}${Math.round(x * 100)}%`;
+  const sw = weeks.reduce((a, p) => ({ n: a.n + (p.swaps?.n || 0), helped: a.helped + (p.swaps?.helped || 0), hurt: a.hurt + (p.swaps?.hurt || 0), net: a.net + (p.swaps?.net || 0) }), { n: 0, helped: 0, hurt: 0, net: 0 });
+  const wxGames = weeks.reduce((n, p) => n + (p.games || []).length, 0);
+  const levelBlock = (b, title, color) => e(Card, { borderColor: color },
+    e('div', { className: 'card-header', style: { marginBottom: 6 } }, e('div', { className: 'card-title', style: { color } }, title)),
+    e('div', { style: { display: 'flex', fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: 0.5, padding: '0 0 4px', borderBottom: '1px solid var(--border)' } },
+      e('span', { style: { width: 36 } }, 'Pos'), e('span', { style: { flex: 1, textAlign: 'right' } }, 'Games'), e('span', { style: { flex: 1.2, textAlign: 'right' } }, 'Measured'),
+      e('span', { style: { flex: 1.2, textAlign: 'right' } }, 'Now'), e('span', { style: { flex: 1.6, textAlign: 'right' } }, 'Recommend')),
+    POS.map(pos => { const n = tot[b][pos]?.n || 0, m = effect(b, pos), cur = -(pen[b]?.[pos] || 0), r = rec(b, pos);
+      const changed = r != null && Math.abs(r - cur) >= 0.025;
+      return e('div', { key: pos, style: { display: 'flex', alignItems: 'center', fontSize: 13, padding: '7px 0', borderBottom: '1px solid var(--border)' } },
+        e('span', { style: { width: 36 } }, e(PosBadge, { pos })),
+        e('span', { style: { flex: 1, textAlign: 'right', color: 'var(--text2)' } }, n),
+        e('span', { style: { flex: 1.2, textAlign: 'right', fontWeight: 700, color: m == null ? 'var(--text3)' : m < 0 ? 'var(--accent2)' : 'var(--accent)' } }, pct(m)),
+        e('span', { style: { flex: 1.2, textAlign: 'right', color: 'var(--text2)' } }, pct(cur)),
+        e('span', { style: { flex: 1.6, textAlign: 'right', fontWeight: 800, fontSize: r == null ? 11 : 13, color: r == null ? 'var(--text3)' : changed ? 'var(--accent3)' : 'var(--accent)' } },
+          r == null ? `need ${WXI_MIN - n > 0 ? WXI_MIN - n : '…'} more` : changed ? pct(r) : `keep ${pct(cur)}`));
+    }));
+  return e('div', null,
+    e('div', { className: 'stat-row' },
+      e(StatTile, { value: weeks.length, label: 'Weeks Reviewed', color: 'var(--text2)' }),
+      e(StatTile, { value: wxGames, label: 'Weather Games', color: 'var(--accent3)' }),
+      e(StatTile, { value: `${sw.net >= 0 ? '+' : ''}${sw.net.toFixed(1)}`, label: 'Swap Rule Net Pts', color: sw.net >= 0 ? 'var(--accent)' : 'var(--accent2)' }),
+      e(StatTile, { value: `${sw.helped}-${sw.hurt}`, label: 'Swaps Helped–Hurt', color: 'var(--accent4)' })),
+    !wxGames && e(Alert, { type: 'info' }, e('p', null, 'No Bad or Moderate weather games found in the completed weeks yet.')),
+    levelBlock('bad', '🌧️ Bad weather — by position', 'var(--accent2)'),
+    levelBlock('moderate', '🌦️ Moderate weather — by position', 'var(--accent3)'),
+    e('div', { style: { fontSize: 11, color: 'var(--text3)', margin: '-4px 0 10px' } },
+      `Measured = your starters in that weather vs projection, compared with your starters in clear/dome games the same weeks. Recommendations need ${WXI_MIN}+ player-games and lean toward the current penalty until the sample grows. Nothing changes until you ask.`),
+    sw.n > 0 && e(Card, null,
+      e('div', { className: 'card-title', style: { marginBottom: 4 } }, '🔁 Weather Watch swap rule, looking back'),
+      e('div', { style: { fontSize: 12, color: 'var(--text2)' } },
+        `It would have suggested ${sw.n} swap${sw.n === 1 ? '' : 's'}: ${sw.helped} helped, ${sw.hurt} hurt, net ${sw.net >= 0 ? '+' : ''}${sw.net.toFixed(1)} points.`)),
+    e('details', { className: 'card', style: { borderLeft: '3px solid var(--text3)' } },
+      e('summary', { style: { cursor: 'pointer', fontSize: 13, fontWeight: 700, color: 'var(--text2)' } }, `Weather games by week (${wxGames})`),
+      weeks.filter(p => (p.games || []).length).map(p => e('div', { key: p.week, style: { padding: '6px 0', borderBottom: '1px solid var(--border)' } },
+        e('div', { style: { fontSize: 12, fontWeight: 700 } }, `Week ${p.week}${p.final ? '' : ' · still updating'}`),
+        p.games.map((g, i) => e('div', { key: i, style: { fontSize: 11, color: g.level === 'bad' ? 'var(--accent2)' : 'var(--accent3)' } },
+          `${g.level === 'bad' ? '🌧️' : '🌦️'} ${g.away} @ ${g.home} · ${g.summary}`))))),
+    e('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, gap: 8 } },
+      e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `Saved on this device · ${weeks.length} week${weeks.length === 1 ? '' : 's'} · this run fetched ${data.computed?.length || 0}`),
+      e('button', { className: 'secondary', style: { fontSize: 11, padding: '5px 10px' }, onClick: () => { store.set(wxiKey(data.username), { season: null, weeks: {} }); setCleared(true); } }, 'Rebuild history')),
+    data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note));
+}
+
 // ── PLAYOFF PICTURE SEED HISTORY ──────────────────────────────────────────────
 // Saved on this device only: { [league_id]: { [games_played]: { seed, in, at } } }. Keyed by games played so
 // re-running in the same week overwrites, and each league compares against its last saved earlier week.
@@ -740,6 +824,10 @@ FF.tab({ id: 'dynasty', label: 'Dynasty', icon: '🏆', groups: [
       endpoint: '/analysis/team-deep-dive', view: DeepDiveView, needs: 'league' },
     { id: 'league-export', title: 'Export League for Claude', sub: 'Copy one league as JSON to ask Claude about', icon: '🤖', tint: 'purple',
       endpoint: '/analysis/league-export', view: LeagueExportView, needs: 'league' },
+  ]},
+  { label: 'Season review', features: [
+    { id: 'weather-impact', title: 'Weather Impact', sub: 'How weather really hit your starters, by position', icon: '🌧️', tint: 'blue',
+      endpoint: '/analysis/weather-impact', view: WeatherImpactView, body: wxiBody },
   ]},
   { label: 'Trades', features: [
     { id: 'trade-finder', title: 'Trade Finder', sub: 'Two offers for a player, every league', icon: '🤝', tint: 'blue',

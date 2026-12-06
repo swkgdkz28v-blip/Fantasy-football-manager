@@ -621,8 +621,14 @@ function WeatherImpactView({ data }) {
       e('summary', { style: { cursor: 'pointer', fontSize: 13, fontWeight: 700, color: 'var(--text2)' } }, `Weather games by week (${wxGames})`),
       weeks.filter(p => (p.games || []).length).map(p => e('div', { key: p.week, style: { padding: '6px 0', borderBottom: '1px solid var(--border)' } },
         e('div', { style: { fontSize: 12, fontWeight: 700 } }, `Week ${p.week}${p.final ? '' : ' · still updating'}`),
-        p.games.map((g, i) => e('div', { key: i, style: { fontSize: 11, color: g.level === 'bad' ? 'var(--accent2)' : 'var(--accent3)' } },
-          `${g.level === 'bad' ? '🌧️' : '🌦️'} ${g.away} @ ${g.home} · ${g.summary}`))))),
+        p.games.map((g, i) => e('div', { key: i, style: { padding: '2px 0' } },
+          e('div', { style: { fontSize: 11, color: g.level === 'bad' ? 'var(--accent2)' : 'var(--accent3)' } }, `${g.level === 'bad' ? '🌧️' : '🌦️'} ${g.away} @ ${g.home} · ${g.summary}`),
+          // the raw readings behind the call, so misreads are easy to spot
+          e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, [
+            g.wind != null ? `wind ${g.wind} mph${g.gust ? ` (gusts ${g.gust})` : ''}` : null,
+            g.rain_in != null ? `rain ${g.rain_in}"` : null, g.snow_in ? `snow ${g.snow_in}"` : null,
+            g.temp != null ? `${g.temp}°F` : null, g.model ? `model: ${g.model}` : null, g.conditions ? `ESPN: ${g.conditions}` : null,
+          ].filter(Boolean).join(' · '))))))),
     e('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, gap: 8 } },
       e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `Saved on this device · ${weeks.length} week${weeks.length === 1 ? '' : 's'} · this run fetched ${data.computed?.length || 0}`),
       e('button', { className: 'secondary', style: { fontSize: 11, padding: '5px 10px' }, onClick: () => { store.set(wxiKey(data.username), { season: null, weeks: {} }); setCleared(true); } }, 'Rebuild history')),

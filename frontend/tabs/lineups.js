@@ -329,6 +329,65 @@ function SuperflexView({ data }) {
     data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note));
 }
 
+// ── WEATHER WATCH VIEW ────────────────────────────────────────────────────────
+function WeatherWatchView({ data }) {
+  if (!data) return null;
+  const sm = data.summary || {};
+  const LV = { bad: ['🌧️ BAD', 'var(--accent2)'], moderate: ['🌦️ MODERATE', 'var(--accent3)'] };
+  const ko = iso => iso ? new Date(iso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+  const flagged = (data.games || []).filter(g => g.level === 'bad' || g.level === 'moderate');
+  const rest = (data.games || []).filter(g => !(g.level === 'bad' || g.level === 'moderate'));
+  const lvTag = l => LV[l] && e('span', { style: { fontSize: 10, fontWeight: 800, color: LV[l][1], whiteSpace: 'nowrap' } }, LV[l][0]);
+  const sec = t => e('div', { style: { fontSize: 11, fontWeight: 800, color: 'var(--text3)', letterSpacing: 0.5, margin: '14px 0 6px', textTransform: 'uppercase' } }, t);
+  return e('div', null,
+    e('div', { className: 'stat-row' },
+      e(StatTile, { value: sm.bad_games ?? 0, label: 'Bad-Weather Games', color: 'var(--accent2)' }),
+      e(StatTile, { value: sm.moderate_games ?? 0, label: 'Moderate Games', color: 'var(--accent3)' }),
+      e(StatTile, { value: sm.affected_starts ?? 0, label: 'Your Starts Affected', color: 'var(--accent4)' }),
+      e(StatTile, { value: sm.swaps ?? 0, label: 'Swap Ideas', color: 'var(--accent)' })),
+    !flagged.length && e(Alert, { type: 'success', title: '☀️ No weather worries' },
+      e('p', null, sm.pending ? `No bad weather in games with a forecast yet. ${sm.pending} game${sm.pending === 1 ? ' is' : 's are'} more than 5 days out.` : 'No outdoor game this week has a Moderate or Bad forecast.')),
+    // swaps the weather would flip, in league order
+    data.swaps?.length > 0 && sec(`🔁 Swap ideas (${data.swaps.length})`),
+    data.swaps?.map((w, i) => e(Card, { key: i, borderColor: LV[w.out.level]?.[1] },
+      e('div', { className: 'card-header', style: { marginBottom: 6 } },
+        e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, w.league), w.team && e('div', { className: 'card-subtitle' }, `${w.team} · ${w.slot}`)),
+        e(Tag, { color: 'green' }, `+${w.gain}`)),
+      e('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0' } },
+        e('span', { style: { fontSize: 11, fontWeight: 800, color: 'var(--accent)', minWidth: 34 } }, 'START'), e(PosBadge, { pos: w.in.position }),
+        e('span', { style: { flex: 1, fontSize: 14, fontWeight: 700, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, w.in.name),
+        e('span', { style: { fontSize: 14, fontWeight: 800 } }, w.in.proj)),
+      e('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0' } },
+        e('span', { style: { fontSize: 11, fontWeight: 800, color: 'var(--accent2)', minWidth: 34 } }, 'SIT'), e(PosBadge, { pos: w.out.position }),
+        e('span', { style: { flex: 1, fontSize: 14, fontWeight: 600, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text2)' } }, w.out.name),
+        e('span', { style: { fontSize: 12, color: 'var(--text3)', whiteSpace: 'nowrap' } }, e('s', null, w.out.proj), ` → ${w.out.adj}`)),
+      e('div', { style: { fontSize: 11, color: LV[w.out.level]?.[1] } }, `${LV[w.out.level]?.[0] || ''} · ${w.out.summary}`))),
+    // your starters in flagged games
+    data.affected?.length > 0 && sec(`🧍 Your starters affected by weather (${data.affected.length})`),
+    data.affected?.length > 0 && e('div', { className: 'card' }, data.affected.map(a => e('div', { key: a.id, style: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderBottom: '1px solid var(--border)' } },
+      e(PosBadge, { pos: a.position }),
+      e('div', { style: { flex: 1, minWidth: 0 } },
+        e('div', { style: { fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, a.name),
+        e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `${a.game} · starting in ${a.leagues} league${a.leagues === 1 ? '' : 's'}`)),
+      e('div', { style: { textAlign: 'right' } },
+        lvTag(a.level),
+        e('div', { style: { fontSize: 12, whiteSpace: 'nowrap' } }, e('s', { style: { color: 'var(--text3)' } }, a.proj), ` → `, e('b', null, a.adj)))))),
+    // the games
+    flagged.length > 0 && sec(`🏟️ Games with weather (${flagged.length})`),
+    flagged.map(g => e('div', { key: g.home, style: { background: 'var(--surface)', border: '1px solid var(--border)', borderLeft: `4px solid ${LV[g.level][1]}`, borderRadius: 10, padding: '8px 12px', marginBottom: 6 } },
+      e('div', { style: { display: 'flex', justifyContent: 'space-between', gap: 8 } },
+        e('span', { style: { fontSize: 14, fontWeight: 800 } }, `${g.away} @ ${g.home}`), lvTag(g.level)),
+      e('div', { style: { fontSize: 12, color: LV[g.level][1], fontWeight: 700, marginTop: 2 } }, g.summary),
+      e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 2 } },
+        `${ko(g.kickoff)}${g.venue ? ` · ${g.venue}` : ''} · ${g.temp}°F · wind ${g.wind} mph${g.gust ? ` (gusts ${g.gust})` : ''}${g.snow_in ? ` · snow ${g.snow_in}"` : ''}${g.rain_in ? ` · rain ${g.rain_in}"` : ''}`))),
+    rest.length > 0 && e('details', { className: 'card', style: { borderLeft: '3px solid var(--text3)', marginTop: 8 } },
+      e('summary', { style: { cursor: 'pointer', fontSize: 13, fontWeight: 700, color: 'var(--text3)' } }, `Other games (${rest.length}) — clear, indoors, finished or not forecast yet`),
+      rest.map(g => e('div', { key: g.home, style: { display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12, padding: '5px 0', borderBottom: '1px solid var(--border)' } },
+        e('span', { style: { color: 'var(--text2)' } }, `${g.away} @ ${g.home}`),
+        e('span', { style: { color: 'var(--text3)', textAlign: 'right' } }, g.summary)))),
+    data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note));
+}
+
 // ── K / DEF LEAGUES VIEW ──────────────────────────────────────────────────────
 function KDefLeaguesView({ data }) {
   if (!data) return null;
@@ -390,6 +449,8 @@ FF.tab({ id: 'lineups', label: 'Lineups', icon: '⚡', groups: [
       endpoint: '/alerts/injured-starters', view: AlertsView, viewProps: { type: 'injured' }, badge: d => cnt((d.results || []).length, 'red') },
     { id: 'questionable', title: 'Questionable', sub: 'Questionable starters (game-time decisions)', icon: '⚠️', tint: 'orange',
       endpoint: '/alerts/questionable-starters', view: AlertsView, viewProps: { type: 'questionable' }, badge: d => cnt((d.results || []).length, 'orange') },
+    { id: 'weather', title: 'Weather Watch', sub: 'Bad-weather games and your starters in them', icon: '🌧️', tint: 'blue',
+      endpoint: '/analysis/weather-watch', view: WeatherWatchView, badge: d => d.summary && (d.summary.swaps ? { n: d.summary.swaps, color: 'orange' } : cnt(d.summary.affected_starts, 'orange')) },
     { id: 'sf-qb', title: 'Non-QB in Superflex', sub: 'RB/WR/TE starting in a Superflex slot', icon: '🏈', tint: 'orange',
       endpoint: '/alerts/superflex-non-qb', view: SuperflexView, badge: d => d.summary && cnt(d.summary.fixable, 'red') },
     { id: 'bye', title: 'Starters on Bye', sub: 'Byes still in a lineup', icon: '📅', tint: 'red',

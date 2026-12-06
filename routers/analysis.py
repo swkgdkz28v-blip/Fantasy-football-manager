@@ -5892,6 +5892,28 @@ _SNOW_CODES = {71, 73, 75, 77, 85, 86}
 _RAIN_CODES = {51, 53, 55, 56, 57, 61, 63, 66, 80, 81}
 
 
+def _wx_penalties(custom):
+    """Penalty table to use: the user's own values (from the app) where valid, else the defaults.
+    Values are fractions 0–0.6, e.g. 0.25 = −25%."""
+    out = {lvl: dict(v) for lvl, v in WX_PENALTY.items()}
+    if isinstance(custom, dict):
+        for lvl in ("bad", "moderate"):
+            for pos in WX_POS:
+                try:
+                    v = float((custom.get(lvl) or {}).get(pos))
+                    if 0 <= v <= 0.6:
+                        out[lvl][pos] = round(v, 4)
+                except (TypeError, ValueError):
+                    pass
+    return out
+
+
+class WeatherWatchRequest(BaseModel):
+    username: str
+    week: Optional[int] = None
+    penalties: Optional[dict] = None
+
+
 def _wx_classify(hourly, kickoff_utc):
     """Worst hour across the ~3-hour game window → level + readable summary.
     Bad: wind over 15 mph, heavy rain or snow. Moderate: wind 10–15 mph or light/steady rain."""
@@ -5935,12 +5957,13 @@ def _wx_classify(hourly, kickoff_utc):
 
 
 @router.post("/analysis/weather-watch")
-async def get_weather_watch(req: UserRequest):
+async def get_weather_watch(req: WeatherWatchRequest):
     """This week's outdoor games with Moderate or Bad forecasts, your affected starters (QB/WR/TE/K) across all
     leagues with weather-adjusted projections, and bench swaps that the weather would flip."""
     user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
     user_id = user["user_id"]
     week = req.week or current_week
+    PEN = _wx_penalties(req.penalties)
     schedule, kicks, proj_array, stats_array = await asyncio.gather(
         get_schedule(season, week), get_kickoffs(season, week), get_projections(season, week), get_stats(season, week))
     byes = await bye_teams_for(season, week)
@@ -6002,9 +6025,9 @@ async def get_weather_watch(req: UserRequest):
         p = players_db.get(pid) or {}
         g = level_of.get(p.get("team"))
         pos = p.get("position")
-        if not g or g.get("level") not in WX_PENALTY or pos not in WX_POS:
+        if not g or g.get("level") not in PEN or pos not in WX_POS:
             return base, None
-        return round(base * (1 - WX_PENALTY[g["level"]][pos]), 1), g
+        return round(base * (1 - PEN[g["level"]][pos]), 1), g
 
     for lg, (rosters, league_users, matchups) in zip(leagues, fetched):
         my = next((r for r in rosters if r.get("owner_id") == user_id), None)
@@ -6076,12 +6099,12 @@ async def get_weather_watch(req: UserRequest):
                         "affected_players": len(aff), "affected_starts": sum(a["leagues"] for a in aff), "swaps": len(swaps),
                         "leagues_to_update": sum(1 for l in by_league if l["swaps"]),
                         "pending": sum(g["level"] == "pending" for g in games)},
-            "games": games, "affected": aff, "swaps": swaps,
+            "games": games, "affected": aff, "swaps": swaps, "penalties": PEN, "custom": PEN != WX_PENALTY,
             "update": [l for l in by_league if l["swaps"]],
             "keep": [l for l in by_league if not l["swaps"] and l["keep"]],
             "no_impact": [l["league"] for l in by_league if not l["swaps"] and not l["keep"]],
-            "note": "Bad = wind over 15 mph, heavy rain or snow during the game window: QB −25%, WR/TE/K −10%. "
-                    "Moderate = wind 10–15 mph or rain: half that. RBs and defenses aren't adjusted. Domes and retractable roofs are skipped. "
+            "note": "Bad = wind over 15 mph, heavy rain or snow during the game window. Moderate = wind 10–15 mph or rain. "
+                    "Penalties are shown at the top (edit them in Dynasty → Weather Impact). RBs and defenses aren't adjusted. Domes and retractable roofs are skipped. "
                     "Forecasts from Open-Meteo; checked up to 5 days ahead."}
 
 
@@ -6091,6 +6114,7 @@ class WeatherImpactRequest(BaseModel):
     username: str
     week: Optional[int] = None
     have_weeks: Optional[list] = None     # finished weeks already saved on the device — not recomputed
+    penalties: Optional[dict] = None      # the user's own penalty table (swap check + "Now" column)
 
 
 async def _limited(sem, coro):
@@ -6106,11 +6130,12 @@ async def get_weather_impact(req: WeatherImpactRequest):
     would have done. Weeks already saved on the device are skipped; the app totals the season and recommends."""
     user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
     user_id = user["user_id"]
+    PEN = _wx_penalties(req.penalties)
     last_done = current_week - 1
     have = {int(w) for w in (req.have_weeks or []) if str(w).isdigit()}
     weeks = [w for w in range(1, last_done + 1) if not (w in have and w < last_done)]   # newest week always refreshed
     if not weeks:
-        return {"season": season, "username": req.username, "weeks": [], "last_done": last_done, "computed": [], "penalties": WX_PENALTY}
+        return {"season": season, "username": req.username, "weeks": [], "last_done": last_done, "computed": [], "penalties": PEN, "defaults": WX_PENALTY}
 
     # 1) games + kickoffs for the weeks we need
     scheds = await asyncio.gather(*[get_schedule(season, w) for w in weeks])
@@ -6190,8 +6215,8 @@ async def get_weather_impact(req: WeatherImpactRequest):
                 lvl = g.get("level") if g else None
                 pos = p.get("position")
                 base = float(proj_map.get(pid, 0) or 0)
-                if lvl in WX_PENALTY and pos in WX_POS:
-                    return base * (1 - WX_PENALTY[lvl][pos]), lvl
+                if lvl in PEN and pos in WX_POS:
+                    return base * (1 - PEN[lvl][pos]), lvl
                 return base, lvl
 
             used = set()
@@ -6237,7 +6262,7 @@ async def get_weather_impact(req: WeatherImpactRequest):
             a["actual"] = round(a["actual"] + sum(s["act"]) / len(s["act"]), 2)
         out_weeks.append(packet)
     return {"season": season, "username": req.username, "last_done": last_done, "computed": weeks, "weeks": out_weeks,
-            "penalties": WX_PENALTY,
+            "penalties": PEN, "defaults": WX_PENALTY,
             "note": "Actual game-time weather from Open-Meteo's historical data, same Bad/Moderate rules as Weather Watch. "
                     "Effect = how your starters in that weather scored vs projection, minus how your starters in clear/dome "
                     "games did that week. Each player counts once per week (averaged across your leagues)."}

@@ -377,3 +377,27 @@ async def get_weather(lat: float, lon: float, start_date: str, end_date: str) ->
         out = {}
     set_cached(_weather_cache, key, out)
     return out
+
+
+_wx_hist_cache = _TTL(maxsize=64, ttl=43200)
+
+async def get_weather_history(lat: float, lon: float, start_date: str, end_date: str) -> dict:
+    """Actual hourly weather for past dates (Open-Meteo historical-forecast API, free, no key; same fields and units
+    as get_weather). One call can cover a whole season for one stadium."""
+    key = f"{lat:.3f},{lon:.3f},{start_date},{end_date}"
+    cached = get_cached(_wx_hist_cache, key)
+    if cached is not None:
+        return cached
+    params = (f"?latitude={lat}&longitude={lon}&hourly=temperature_2m,rain,showers,snowfall,precipitation,"
+              "weather_code,wind_speed_10m,wind_gusts_10m&wind_speed_unit=mph&precipitation_unit=inch"
+              f"&temperature_unit=fahrenheit&timezone=UTC&start_date={start_date}&end_date={end_date}")
+    out = {}
+    for base in ("https://historical-forecast-api.open-meteo.com/v1/forecast", "https://archive-api.open-meteo.com/v1/archive"):
+        try:
+            out = (await _get(base + params) or {}).get("hourly") or {}
+            if out.get("time"):
+                break
+        except Exception:
+            out = {}
+    set_cached(_wx_hist_cache, key, out)
+    return out

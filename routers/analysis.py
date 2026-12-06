@@ -5,7 +5,7 @@ import asyncio
 import json
 import math
 import zlib
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 try:
     from zoneinfo import ZoneInfo
     _ET = ZoneInfo("America/New_York")
@@ -5880,3 +5880,193 @@ async def get_draft_prep(req: UserRequest):
                     "(RB 27, WR 30, TE 31, QB 35), plus superflex/TE premium. ~1.04 = projected from standings until the order is set. "
                     "Deep = 2+ more than you start plus normal depth (1, or 2 at QB in superflex); thin = short of that. "
                     "Draft dates and exact slots appear once Sleeper creates the next draft (usually after the league rolls over)."}
+
+
+# ── WEATHER WATCH ─────────────────────────────────────────────────────────────
+
+WX_PENALTY = {"bad": {"QB": 0.25, "WR": 0.10, "TE": 0.10, "K": 0.10},
+              "moderate": {"QB": 0.125, "WR": 0.05, "TE": 0.05, "K": 0.05}}
+WX_POS = ("QB", "WR", "TE", "K")
+_HEAVY_RAIN_CODES = {65, 67, 82}
+_SNOW_CODES = {71, 73, 75, 77, 85, 86}
+_RAIN_CODES = {51, 53, 55, 56, 57, 61, 63, 66, 80, 81}
+
+
+def _wx_classify(hourly, kickoff_utc):
+    """Worst hour across the ~3-hour game window → level + readable summary.
+    Bad: wind over 15 mph, heavy rain or snow. Moderate: wind 10–15 mph or light/steady rain."""
+    times = hourly.get("time") or []
+    if not times:
+        return None
+    start = kickoff_utc.replace(minute=0, second=0, microsecond=0)
+    idx = []
+    for i, t in enumerate(times):
+        try:
+            dt = datetime.fromisoformat(t).replace(tzinfo=timezone.utc)
+        except Exception:
+            continue
+        if start <= dt <= start + timedelta(hours=3):
+            idx.append(i)
+    if not idx:
+        return None
+    col = lambda k: [float((hourly.get(k) or [0] * len(times))[i] or 0) for i in idx]
+    wind, gust, temp = max(col("wind_speed_10m")), max(col("wind_gusts_10m")), min(col("temperature_2m"))
+    rain_hr = max(r + s for r, s in zip(col("rain"), col("showers")))
+    rain_tot = sum(col("rain")) + sum(col("showers"))
+    snow = sum(col("snowfall"))
+    codes = {int(c) for c in col("weather_code")}
+    heavy_rain = rain_hr >= 0.15 or rain_tot >= 0.30 or bool(codes & _HEAVY_RAIN_CODES)
+    snowing = snow >= 0.1 or bool(codes & _SNOW_CODES)
+    raining = rain_hr >= 0.02 or rain_tot >= 0.05 or bool(codes & _RAIN_CODES)
+    why = []
+    if wind > 15: why.append(f"{round(wind)} mph wind")
+    if heavy_rain: why.append("heavy rain")
+    if snowing: why.append("snow")
+    if why:
+        level = "bad"
+    else:
+        if 10 <= wind <= 15: why.append(f"{round(wind)} mph wind")
+        if raining: why.append("rain")
+        level = "moderate" if why else "clear"
+    if gust >= 25 and level != "clear": why.append(f"gusts {round(gust)}")
+    return {"level": level, "wind": round(wind), "gust": round(gust), "temp": round(temp),
+            "rain_in": round(rain_tot, 2), "snow_in": round(snow, 1),
+            "summary": ", ".join(why) if why else f"{round(temp)}°F, {round(wind)} mph wind"}
+
+
+@router.post("/analysis/weather-watch")
+async def get_weather_watch(req: UserRequest):
+    """This week's outdoor games with Moderate or Bad forecasts, your affected starters (QB/WR/TE/K) across all
+    leagues with weather-adjusted projections, and bench swaps that the weather would flip."""
+    user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
+    user_id = user["user_id"]
+    week = req.week or current_week
+    schedule, kicks, proj_array, stats_array = await asyncio.gather(
+        get_schedule(season, week), get_kickoffs(season, week), get_projections(season, week), get_stats(season, week))
+    byes = await bye_teams_for(season, week)
+    now = datetime.now(timezone.utc)
+    stats_map = build_stats_map(stats_array)
+
+    # 1) one forecast per outdoor game
+    games, seen = [], set()
+    for g in schedule or []:
+        home, away = g.get("home"), g.get("away")
+        if not home or not away or (home, away) in seen:
+            continue
+        seen.add((home, away))
+        k = kicks.get(home) or kicks.get(away) or {}
+        ko = None
+        if k.get("kickoff"):
+            try: ko = datetime.fromisoformat(k["kickoff"].replace("Z", "+00:00"))
+            except Exception: ko = None
+        if ko is None and g.get("date"):
+            try: ko = datetime.fromisoformat(str(g["date"])[:10] + "T18:00:00+00:00")   # assume 1 PM ET
+            except Exception: ko = None
+        row = {"home": home, "away": away, "kickoff": ko.isoformat() if ko else None, "venue": k.get("venue") or "",
+               "status": (g.get("status") or "").lower()}
+        lat, lon, roof = STADIUMS.get(home, (None, None, "open"))
+        if k.get("neutral") and k.get("indoor") is not True:
+            row.update(level="unknown", summary="Neutral-site game — not checked")
+        elif k.get("indoor") is True or roof in ("dome", "retractable"):
+            row.update(level="dome", summary="Indoors")
+        elif ko is None or lat is None:
+            row.update(level="unknown", summary="Kickoff time unknown")
+        elif ko < now - timedelta(hours=4):
+            row.update(level="done", summary="Game finished")
+        elif ko > now + timedelta(days=5):
+            row.update(level="pending", summary="Forecast not ready yet (more than 5 days out)")
+        else:
+            row["_q"] = (lat, lon, ko)
+        games.append(row)
+    fc = await asyncio.gather(*[get_weather(g["_q"][0], g["_q"][1], g["_q"][2].date().isoformat(),
+                                            (g["_q"][2] + timedelta(hours=4)).date().isoformat()) for g in games if "_q" in g])
+    it = iter(fc)
+    for g in games:
+        if "_q" in g:
+            wx = _wx_classify(next(it) or {}, g.pop("_q")[2])
+            if wx:
+                g.update(wx)
+            else:
+                g.update(level="unknown", summary="Forecast unavailable")
+    level_of = {}
+    for g in games:
+        for t in (g["home"], g["away"]):
+            level_of[t] = g
+
+    # 2) your starters in Moderate/Bad games, and swaps the weather would flip
+    fetched = await asyncio.gather(*[asyncio.gather(get_rosters(lg["league_id"]), get_league_users(lg["league_id"]),
+                                                    get_matchups(lg["league_id"], week)) for lg in leagues])
+    affected, swaps = {}, []
+
+    def adj(pid, base):
+        p = players_db.get(pid) or {}
+        g = level_of.get(p.get("team"))
+        pos = p.get("position")
+        if not g or g.get("level") not in WX_PENALTY or pos not in WX_POS:
+            return base, None
+        return round(base * (1 - WX_PENALTY[g["level"]][pos]), 1), g
+
+    for lg, (rosters, league_users, matchups) in zip(leagues, fetched):
+        my = next((r for r in rosters if r.get("owner_id") == user_id), None)
+        if not my:
+            continue
+        proj_map = build_proj_map(proj_array, lg.get("scoring_settings") or {})
+        mm = next((m for m in matchups or [] if m.get("roster_id") == my["roster_id"]), None)
+        starters = [str(x) for x in ((mm or my).get("starters") or [])]
+        slots = [x for x in (lg.get("roster_positions") or []) if x not in ("BN", "IR", "TAXI")]
+        reserve = {str(x) for x in (my.get("reserve") or [])} | {str(x) for x in (my.get("taxi") or [])}
+        bench = [str(x) for x in (my.get("players") or []) if str(x) not in set(starters) and str(x) not in reserve]
+        tname = _team_name(my, league_users, user.get("display_name", ""))
+        used = set()
+        for i, pid in enumerate(starters):
+            if not pid or pid == "0" or i >= len(slots):
+                continue
+            base = float(proj_map.get(pid, 0) or 0)
+            new, g = adj(pid, base)
+            if not g:
+                continue
+            p = players_db.get(pid) or {}
+            a = affected.setdefault(pid, {"id": pid, "name": player_name(p) or pid, "position": p.get("position"),
+                                          "team": p.get("team"), "level": g["level"], "summary": g["summary"],
+                                          "game": f"{g['away']} @ {g['home']}", "leagues": 0, "proj": [], "adj": []})
+            a["leagues"] += 1; a["proj"].append(base); a["adj"].append(new)
+            # best bench player for that slot after weather (skip bye / OUT / already played / already suggested)
+            best = None
+            for b in bench:
+                if b in used:
+                    continue
+                bp = players_db.get(b) or {}
+                if not eligible_for({"id": b, "position": bp.get("position")}, slots[i]) or is_on_bye(bp, byes, week):
+                    continue
+                if (bp.get("injury_status") or "").lower() in ("out", "ir", "pup", "sus", "doubtful"):
+                    continue
+                if (stats_map.get(b, {}).get("gp") or 0) >= 1:
+                    continue
+                bv, bg = adj(b, float(proj_map.get(b, 0) or 0))
+                if bv >= new + 0.5 and (best is None or bv > best[1]):     # ignore coin-flip swaps under half a point
+                    best = (b, bv, bg)
+            if best and (stats_map.get(pid, {}).get("gp") or 0) < 1:
+                used.add(best[0])
+                bp = players_db.get(best[0]) or {}
+                swaps.append({"league": lg["name"], "team": tname, "slot": slots[i],
+                              "out": {"name": player_name(p) or pid, "position": p.get("position"), "proj": round(base, 1), "adj": new,
+                                      "level": g["level"], "summary": g["summary"]},
+                              "in": {"name": player_name(bp) or best[0], "position": bp.get("position"), "team": bp.get("team"),
+                                     "proj": best[1], "weather": best[2]["level"] if best[2] else None},
+                              "gain": round(best[1] - new, 1)})
+    aff = []
+    for a in affected.values():
+        a["proj"] = round(sum(a["proj"]) / len(a["proj"]), 1)
+        a["adj"] = round(sum(a["adj"]) / len(a["adj"]), 1)
+        aff.append(a)
+    aff.sort(key=lambda x: (x["level"] != "bad", -x["leagues"], x["name"]))
+    order = {"bad": 0, "moderate": 1, "pending": 2, "unknown": 3, "clear": 4, "dome": 5, "done": 6}
+    games.sort(key=lambda g: (order.get(g.get("level"), 9), g.get("kickoff") or ""))
+    return {"week": week,
+            "summary": {"bad_games": sum(g["level"] == "bad" for g in games), "moderate_games": sum(g["level"] == "moderate" for g in games),
+                        "affected_players": len(aff), "affected_starts": sum(a["leagues"] for a in aff), "swaps": len(swaps),
+                        "pending": sum(g["level"] == "pending" for g in games)},
+            "games": games, "affected": aff, "swaps": swaps,
+            "note": "Bad = wind over 15 mph, heavy rain or snow during the game window: QB −25%, WR/TE/K −10%. "
+                    "Moderate = wind 10–15 mph or rain: half that. RBs and defenses aren't adjusted. Domes and retractable roofs are skipped. "
+                    "Forecasts from Open-Meteo; checked up to 5 days ahead."}

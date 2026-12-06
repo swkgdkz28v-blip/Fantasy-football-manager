@@ -309,3 +309,71 @@ async def get_user_context(username: str) -> tuple[dict, dict, str, int, list, d
         get_players()
     )
     return user, nfl_state, season, current_week, leagues, players_db
+
+
+# ── GAME-DAY WEATHER (Weather Watch) ─────────────────────────────────────────
+from cachetools import TTLCache as _TTL
+_kickoff_cache = _TTL(maxsize=8, ttl=900)
+_weather_cache = _TTL(maxsize=64, ttl=1800)
+
+# home stadium per team: (lat, lon, roof) — roof 'open' | 'dome' | 'retractable' (retractable is treated as covered)
+STADIUMS = {
+    "ARI": (33.5276, -112.2626, "retractable"), "ATL": (33.7554, -84.4008, "retractable"), "BAL": (39.2780, -76.6227, "open"),
+    "BUF": (42.7738, -78.7870, "open"), "CAR": (35.2258, -80.8528, "open"), "CHI": (41.8623, -87.6167, "open"),
+    "CIN": (39.0955, -84.5161, "open"), "CLE": (41.5061, -81.6995, "open"), "DAL": (32.7473, -97.0945, "retractable"),
+    "DEN": (39.7439, -105.0201, "open"), "DET": (42.3400, -83.0456, "dome"), "GB": (44.5013, -88.0622, "open"),
+    "HOU": (29.6847, -95.4107, "retractable"), "IND": (39.7601, -86.1639, "retractable"), "JAX": (30.3239, -81.6373, "open"),
+    "KC": (39.0489, -94.4839, "open"), "LV": (36.0909, -115.1833, "dome"), "LAC": (33.9535, -118.3392, "dome"),
+    "LAR": (33.9535, -118.3392, "dome"), "MIA": (25.9580, -80.2389, "open"), "MIN": (44.9737, -93.2577, "dome"),
+    "NE": (42.0909, -71.2643, "open"), "NO": (29.9511, -90.0812, "dome"), "NYG": (40.8135, -74.0745, "open"),
+    "NYJ": (40.8135, -74.0745, "open"), "PHI": (39.9008, -75.1675, "open"), "PIT": (40.4468, -80.0158, "open"),
+    "SF": (37.4030, -121.9700, "open"), "SEA": (47.5952, -122.3316, "open"), "TB": (27.9759, -82.5033, "open"),
+    "TEN": (36.1665, -86.7713, "open"), "WAS": (38.9077, -76.8645, "open"),
+}
+
+
+async def get_kickoffs(season: str, week: int) -> dict:
+    """{team: {'kickoff': ISO UTC, 'indoor': bool|None, 'venue': str, 'home': team, 'away': team}} for one week,
+    from ESPN's public scoreboard. Empty dict if ESPN can't be reached."""
+    key = f"{season}-{week}"
+    cached = get_cached(_kickoff_cache, key)
+    if cached is not None:
+        return cached
+    out = {}
+    try:
+        data = await _get(f"https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype=2&week={int(week)}&dates={season}")
+        for ev in (data or {}).get("events") or []:
+            comp = (ev.get("competitions") or [{}])[0]
+            venue = comp.get("venue") or {}
+            teams = {}
+            for c in comp.get("competitors") or []:
+                ab = ((c.get("team") or {}).get("abbreviation") or "").upper()
+                teams[c.get("homeAway")] = ESPN_TO_SLEEPER.get(ab, ab)
+            info = {"kickoff": ev.get("date") or comp.get("date"), "indoor": venue.get("indoor"),
+                    "venue": venue.get("fullName") or "", "home": teams.get("home"), "away": teams.get("away"),
+                    "neutral": bool(comp.get("neutralSite"))}
+            for t in teams.values():
+                if t:
+                    out[t] = info
+    except Exception:
+        out = {}
+    set_cached(_kickoff_cache, key, out)
+    return out
+
+
+async def get_weather(lat: float, lon: float, start_date: str, end_date: str) -> dict:
+    """Hourly forecast from Open-Meteo (free, no key): wind/gusts in mph, rain/snow in inches, temp in °F, UTC times."""
+    key = f"{lat:.3f},{lon:.3f},{start_date},{end_date}"
+    cached = get_cached(_weather_cache, key)
+    if cached is not None:
+        return cached
+    try:
+        data = await _get("https://api.open-meteo.com/v1/forecast"
+                          f"?latitude={lat}&longitude={lon}&hourly=temperature_2m,rain,showers,snowfall,precipitation,"
+                          "weather_code,wind_speed_10m,wind_gusts_10m&wind_speed_unit=mph&precipitation_unit=inch"
+                          f"&temperature_unit=fahrenheit&timezone=UTC&start_date={start_date}&end_date={end_date}")
+        out = (data or {}).get("hourly") or {}
+    except Exception:
+        out = {}
+    set_cached(_weather_cache, key, out)
+    return out

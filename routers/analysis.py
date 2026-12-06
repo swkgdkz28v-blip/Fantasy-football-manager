@@ -6083,3 +6083,161 @@ async def get_weather_watch(req: UserRequest):
             "note": "Bad = wind over 15 mph, heavy rain or snow during the game window: QB −25%, WR/TE/K −10%. "
                     "Moderate = wind 10–15 mph or rain: half that. RBs and defenses aren't adjusted. Domes and retractable roofs are skipped. "
                     "Forecasts from Open-Meteo; checked up to 5 days ahead."}
+
+
+# ── WEATHER IMPACT (season review, by position) ───────────────────────────────
+
+class WeatherImpactRequest(BaseModel):
+    username: str
+    week: Optional[int] = None
+    have_weeks: Optional[list] = None     # finished weeks already saved on the device — not recomputed
+
+
+async def _limited(sem, coro):
+    async with sem:
+        return await coro
+
+
+@router.post("/analysis/weather-impact")
+async def get_weather_impact(req: WeatherImpactRequest):
+    """For each completed week: which outdoor games actually had Bad/Moderate weather (historical observations,
+    same rules as Weather Watch), and — by position — how YOUR starters in those games scored vs projection,
+    alongside your starters in clear/dome games that week as the baseline. Plus how Weather Watch's swap rule
+    would have done. Weeks already saved on the device are skipped; the app totals the season and recommends."""
+    user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
+    user_id = user["user_id"]
+    last_done = current_week - 1
+    have = {int(w) for w in (req.have_weeks or []) if str(w).isdigit()}
+    weeks = [w for w in range(1, last_done + 1) if not (w in have and w < last_done)]   # newest week always refreshed
+    if not weeks:
+        return {"season": season, "username": req.username, "weeks": [], "last_done": last_done, "computed": [], "penalties": WX_PENALTY}
+
+    # 1) games + kickoffs for the weeks we need
+    scheds = await asyncio.gather(*[get_schedule(season, w) for w in weeks])
+    kicks = await asyncio.gather(*[get_kickoffs(season, w) for w in weeks])
+    games_by_week = {}
+    need = {}          # stadium team -> [dates]
+    for w, sched, kk in zip(weeks, scheds, kicks):
+        gl = []
+        for g in sched or []:
+            home, away = g.get("home"), g.get("away")
+            if not home or not away:
+                continue
+            k = kk.get(home) or kk.get(away) or {}
+            ko = None
+            try:
+                ko = datetime.fromisoformat((k.get("kickoff") or "").replace("Z", "+00:00")) if k.get("kickoff") else \
+                     datetime.fromisoformat(str(g.get("date"))[:10] + "T18:00:00+00:00")
+            except Exception:
+                ko = None
+            lat, lon, roof = STADIUMS.get(home, (None, None, "open"))
+            row = {"home": home, "away": away, "kickoff": ko.isoformat() if ko else None}
+            if k.get("indoor") is True or roof in ("dome", "retractable"):
+                row["level"] = "dome"
+            elif k.get("neutral") or ko is None or lat is None:
+                row["level"] = "unknown"
+            else:
+                row["_ko"] = ko
+                need.setdefault(home, []).append(ko)
+            gl.append(row)
+        games_by_week[w] = gl
+    # 2) one historical-weather call per outdoor stadium for the whole span
+    teams = list(need)
+    hist = await asyncio.gather(*[get_weather_history(STADIUMS[t][0], STADIUMS[t][1], min(need[t]).date().isoformat(),
+                                                      (max(need[t]) + timedelta(hours=5)).date().isoformat()) for t in teams])
+    hist_by = dict(zip(teams, hist))
+    for w, gl in games_by_week.items():
+        for g in gl:
+            if "_ko" in g:
+                wx = _wx_classify(hist_by.get(g["home"]) or {}, g.pop("_ko"))
+                g.update(wx or {"level": "unknown", "summary": "No weather data"})
+    level_by_week = {w: {t: g for g in gl for t in (g["home"], g["away"])} for w, gl in games_by_week.items()}
+    wx_weeks = [w for w in weeks if any(g.get("level") in ("bad", "moderate") for g in games_by_week[w])]
+
+    # 3) only weeks with weather games need your matchups (the expensive part)
+    sem = asyncio.Semaphore(20)
+    rosters_all = await asyncio.gather(*[_limited(sem, get_rosters(lg["league_id"])) for lg in leagues])
+    my_rid = {lg["league_id"]: next((r["roster_id"] for r in rs if r.get("owner_id") == user_id), None)
+              for lg, rs in zip(leagues, rosters_all)}
+    out_weeks = []
+    for w in weeks:
+        packet = {"week": w, "final": w < last_done, "games": [
+            {k: g.get(k) for k in ("home", "away", "level", "summary", "wind", "gust", "temp", "rain_in", "snow_in")}
+            for g in games_by_week[w] if g.get("level") in ("bad", "moderate")],
+            "agg": {}, "swaps": {"n": 0, "helped": 0, "hurt": 0, "net": 0.0}}
+        if w not in wx_weeks:
+            out_weeks.append(packet)
+            continue
+        proj_array = await get_projections(season, w)
+        mlist = await asyncio.gather(*[_limited(sem, get_matchups(lg["league_id"], w)) for lg in leagues])
+        lv = level_by_week[w]
+        # per unique player-week: average proj/actual across your leagues (scoring differs, ratios compare)
+        seen = {}
+        for lg, ms in zip(leagues, mlist):
+            rid = my_rid.get(lg["league_id"])
+            mm = next((m for m in ms or [] if m.get("roster_id") == rid), None) if rid else None
+            if not mm:
+                continue
+            proj_map = build_proj_map(proj_array, lg.get("scoring_settings") or {})
+            pts = mm.get("players_points") or {}
+            starters = [str(x) for x in (mm.get("starters") or [])]
+            slots = [x for x in (lg.get("roster_positions") or []) if x not in ("BN", "IR", "TAXI")]
+            bench = [str(x) for x in (mm.get("players") or []) if str(x) not in set(starters)]
+
+            def wadj(pid):
+                p = players_db.get(pid) or {}
+                g = lv.get(p.get("team"))
+                lvl = g.get("level") if g else None
+                pos = p.get("position")
+                base = float(proj_map.get(pid, 0) or 0)
+                if lvl in WX_PENALTY and pos in WX_POS:
+                    return base * (1 - WX_PENALTY[lvl][pos]), lvl
+                return base, lvl
+
+            used = set()
+            for i, pid in enumerate(starters):
+                if not pid or pid == "0":
+                    continue
+                p = players_db.get(pid) or {}
+                pos = p.get("position")
+                if pos not in WX_POS:
+                    continue
+                base = float(proj_map.get(pid, 0) or 0)
+                if base <= 0:
+                    continue
+                g = lv.get(p.get("team"))
+                lvl = g.get("level") if g else None
+                bucket = lvl if lvl in ("bad", "moderate") else "clear" if lvl in ("clear", "dome") else None
+                if bucket:
+                    s = seen.setdefault((pid, bucket), {"pos": pos, "proj": [], "act": []})
+                    s["proj"].append(base); s["act"].append(float(pts.get(pid, 0) or 0))
+                # swap check: would Weather Watch's rule have suggested a bench player, and did it pay off?
+                if bucket in ("bad", "moderate") and i < len(slots):
+                    new, _ = wadj(pid)
+                    best = None
+                    for b in bench:
+                        if b in used:
+                            continue
+                        bp = players_db.get(b) or {}
+                        if not eligible_for({"id": b, "position": bp.get("position")}, slots[i]):
+                            continue
+                        bv, _ = wadj(b)
+                        if bv > 0 and bv >= new + 0.5 and (best is None or bv > best[1]):
+                            best = (b, bv)
+                    if best:
+                        used.add(best[0])
+                        gain = float(pts.get(best[0], 0) or 0) - float(pts.get(pid, 0) or 0)
+                        sw = packet["swaps"]
+                        sw["n"] += 1; sw["net"] = round(sw["net"] + gain, 2)
+                        sw["helped" if gain > 0 else "hurt"] += 1 if gain != 0 else 0
+        for (pid, bucket), s in seen.items():
+            a = packet["agg"].setdefault(bucket, {}).setdefault(s["pos"], {"n": 0, "proj": 0.0, "actual": 0.0})
+            a["n"] += 1
+            a["proj"] = round(a["proj"] + sum(s["proj"]) / len(s["proj"]), 2)
+            a["actual"] = round(a["actual"] + sum(s["act"]) / len(s["act"]), 2)
+        out_weeks.append(packet)
+    return {"season": season, "username": req.username, "last_done": last_done, "computed": weeks, "weeks": out_weeks,
+            "penalties": WX_PENALTY,
+            "note": "Actual game-time weather from Open-Meteo's historical data, same Bad/Moderate rules as Weather Watch. "
+                    "Effect = how your starters in that weather scored vs projection, minus how your starters in clear/dome "
+                    "games did that week. Each player counts once per week (averaged across your leagues)."}

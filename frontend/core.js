@@ -235,6 +235,17 @@ function WeekSheet({ week, currentWeek, onPick, onClose }) {
     e('div', { className: 'sheet-note' }, `Blue outline = this week (${currentWeek}). Every feature uses the week you pick here.`));
 }
 
+// ── WEATHER PENALTIES (the user's own values; saved on this device) ──────────
+// Fractions: 0.25 = −25%. Weather Watch and Weather Impact send these to the server with each run.
+const WX_DEFAULTS = { bad: { QB: 0.25, WR: 0.10, TE: 0.10, K: 0.10 }, moderate: { QB: 0.125, WR: 0.05, TE: 0.05, K: 0.05 } };
+const WxPen = {
+  key() { return `wxpen.${(store.get('username', '') || 'me').toLowerCase()}`; },
+  get() { const v = store.get(this.key(), null); return v && v.bad && v.moderate ? v : JSON.parse(JSON.stringify(WX_DEFAULTS)); },
+  set(v) { store.set(this.key(), v); window.dispatchEvent(new CustomEvent('ff:wxpen-changed')); },
+  reset() { store.set(this.key(), null); window.dispatchEvent(new CustomEvent('ff:wxpen-changed')); },
+  isCustom() { return JSON.stringify(this.get()) !== JSON.stringify(WX_DEFAULTS); },
+};
+
 // ── LEAGUE NOTES (saved on this device; export/import in Settings) ───────────
 // { [league name]: { draft, trades, general, at } } per Sleeper username. Keyed by league NAME so notes survive
 // Sleeper's yearly rollover (each new season gets a new league id).

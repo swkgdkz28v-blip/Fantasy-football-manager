@@ -515,11 +515,46 @@ const WXI_MIN = 15;      // player-games needed before recommending a change
 function wxiLoad(user) { return store.get(wxiKey(user), { season: null, weeks: {} }); }
 function wxiBody({ username }) {
   const c = wxiLoad(username);
-  return { have_weeks: Object.values(c.weeks || {}).filter(p => p.final).map(p => p.week) };
+  return { have_weeks: Object.values(c.weeks || {}).filter(p => p.final).map(p => p.week), penalties: WxPen.get() };
+}
+
+// editable penalty table: defaults (or your saved values) pre-filled; save before running Weather Watch
+function WxPenaltyEditor({ recs }) {
+  const POS = ['QB', 'WR', 'TE', 'K'];
+  const toForm = v => Object.fromEntries(['bad', 'moderate'].map(l => [l, Object.fromEntries(POS.map(p => [p, String(+(v[l][p] * 100).toFixed(1))]))]));
+  const [form, setForm] = useState(() => toForm(WxPen.get()));
+  const [msg, setMsg] = useState(null);
+  const valid = Object.values(form).every(r => Object.values(r).every(x => x !== '' && !isNaN(+x) && +x >= 0 && +x <= 60));
+  const save = () => { if (!valid) return;
+    WxPen.set(Object.fromEntries(['bad', 'moderate'].map(l => [l, Object.fromEntries(POS.map(p => [p, Math.round(+form[l][p] * 10) / 1000]))])));
+    setMsg('Saved. Weather Watch uses these from its next run (tap ↻ on that screen to rerun now).'); };
+  const anyRec = recs && ['bad', 'moderate'].some(l => POS.some(p => recs[l][p] != null));
+  const cell = (l, p) => e('input', { type: 'number', inputMode: 'decimal', min: 0, max: 60, step: 0.5, value: form[l][p],
+    onChange: ev => { setForm({ ...form, [l]: { ...form[l], [p]: ev.target.value } }); setMsg(null); },
+    style: { width: '100%', boxSizing: 'border-box', fontSize: 16, padding: '6px 4px', textAlign: 'center', borderRadius: 7,
+             border: `1px solid ${(+form[l][p] >= 0 && +form[l][p] <= 60 && form[l][p] !== '') ? 'var(--border)' : 'var(--accent2)'}`, background: 'var(--surface2)', color: 'var(--text)' } });
+  return e(Card, { borderColor: 'var(--accent4)' },
+    e('div', { className: 'card-title', style: { marginBottom: 2 } }, '⚙️ Penalties used by Weather Watch'),
+    e('div', { style: { fontSize: 11, color: 'var(--text3)', marginBottom: 8 } }, 'Percent taken off each projection (0–60). Defaults are pre-filled; change any value and Save.'),
+    e('div', { style: { display: 'grid', gridTemplateColumns: '84px repeat(4, 1fr)', gap: 6, alignItems: 'center' } },
+      e('span'), POS.map(p => e('div', { key: p, style: { textAlign: 'center' } }, e(PosBadge, { pos: p }))),
+      e('span', { style: { fontSize: 12, fontWeight: 800, color: 'var(--accent2)' } }, '🌧️ Bad'), POS.map(p => e('div', { key: 'b' + p }, cell('bad', p))),
+      e('span', { style: { fontSize: 12, fontWeight: 800, color: 'var(--accent3)' } }, '🌦️ Moderate'), POS.map(p => e('div', { key: 'm' + p }, cell('moderate', p)))),
+    e('div', { style: { display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' } },
+      e('button', { className: 'primary', style: { flex: 1, minWidth: 90 }, disabled: !valid, onClick: save }, 'Save'),
+      anyRec && e('button', { className: 'secondary', style: { flex: 1, minWidth: 90 }, onClick: () => {
+        const f = JSON.parse(JSON.stringify(form));
+        ['bad', 'moderate'].forEach(l => POS.forEach(p => { if (recs[l][p] != null) f[l][p] = String(+(-recs[l][p] * 100).toFixed(1)); }));
+        setForm(f); setMsg('Recommendations filled in where there was enough data. Review, then Save.'); } }, 'Use recommendations'),
+      e('button', { className: 'secondary', style: { flex: 1, minWidth: 90 }, onClick: () => { WxPen.reset(); setForm(toForm(WX_DEFAULTS)); setMsg('Back to defaults (QB −25% / −12.5%, WR/TE/K −10% / −5%).'); } }, 'Defaults')),
+    !valid && e('div', { style: { fontSize: 11, color: 'var(--accent2)', marginTop: 6 } }, 'Each value must be a number from 0 to 60.'),
+    msg && e('div', { style: { fontSize: 12, color: 'var(--accent)', marginTop: 6 } }, msg));
 }
 function WeatherImpactView({ data }) {
   const [cache, setCache] = useState(null);
   const [cleared, setCleared] = useState(false);
+  const [, setPenTick] = useState(0);     // redraw the "Now" column after penalties are saved
+  useEffect(() => { const h = () => setPenTick(x => x + 1); window.addEventListener('ff:wxpen-changed', h); return () => window.removeEventListener('ff:wxpen-changed', h); }, []);
   useEffect(() => {
     if (!data || !data.weeks) return;
     let c = wxiLoad(data.username);
@@ -540,7 +575,7 @@ function WeatherImpactView({ data }) {
   weeks.forEach(p => Object.entries(p.agg || {}).forEach(([b, byPos]) => Object.entries(byPos).forEach(([pos, a]) => {
     const t = tot[b][pos] = tot[b][pos] || { n: 0, proj: 0, actual: 0 }; t.n += a.n; t.proj += a.proj; t.actual += a.actual; })));
   const ratio = t => t && t.proj > 0 ? t.actual / t.proj : null;
-  const pen = data.penalties || { bad: {}, moderate: {} };
+  const pen = WxPen.get();     // your current settings (defaults unless you changed them)
   const effect = (b, pos) => { const r = ratio(tot[b][pos]), c = ratio(tot.clear[pos]); return r != null && c ? r / c - 1 : null; };
   const rec = (b, pos) => {               // shrink toward the current penalty until the sample is big
     const n = tot[b][pos]?.n || 0, m = effect(b, pos), cur = -(pen[b]?.[pos] || 0);
@@ -548,7 +583,7 @@ function WeatherImpactView({ data }) {
     const blended = (n * m + WXI_MIN * cur) / (n + WXI_MIN);
     return Math.max(-0.5, Math.min(0, Math.round(blended * 20) / 20));      // nearest 5%, never a bonus
   };
-  const pct = x => x == null ? '—' : `${x > 0 ? '+' : ''}${Math.round(x * 100)}%`;
+  const pct = x => x == null ? '—' : `${x > 0 ? '+' : ''}${Math.round(x * 1000) / 10}%`;
   const sw = weeks.reduce((a, p) => ({ n: a.n + (p.swaps?.n || 0), helped: a.helped + (p.swaps?.helped || 0), hurt: a.hurt + (p.swaps?.hurt || 0), net: a.net + (p.swaps?.net || 0) }), { n: 0, helped: 0, hurt: 0, net: 0 });
   const wxGames = weeks.reduce((n, p) => n + (p.games || []).length, 0);
   const levelBlock = (b, title, color) => e(Card, { borderColor: color },
@@ -576,7 +611,8 @@ function WeatherImpactView({ data }) {
     levelBlock('bad', '🌧️ Bad weather — by position', 'var(--accent2)'),
     levelBlock('moderate', '🌦️ Moderate weather — by position', 'var(--accent3)'),
     e('div', { style: { fontSize: 11, color: 'var(--text3)', margin: '-4px 0 10px' } },
-      `Measured = your starters in that weather vs projection, compared with your starters in clear/dome games the same weeks. Recommendations need ${WXI_MIN}+ player-games and lean toward the current penalty until the sample grows. Nothing changes until you ask.`),
+      `Measured = your starters in that weather vs projection, compared with your starters in clear/dome games the same weeks. Recommendations need ${WXI_MIN}+ player-games and lean toward the current penalty until the sample grows. Nothing changes until you save below.`),
+    e(WxPenaltyEditor, { recs: { bad: Object.fromEntries(POS.map(p => [p, rec('bad', p)])), moderate: Object.fromEntries(POS.map(p => [p, rec('moderate', p)])) } }),
     sw.n > 0 && e(Card, null,
       e('div', { className: 'card-title', style: { marginBottom: 4 } }, '🔁 Weather Watch swap rule, looking back'),
       e('div', { style: { fontSize: 12, color: 'var(--text2)' } },

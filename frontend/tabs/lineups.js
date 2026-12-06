@@ -380,7 +380,7 @@ function WeatherWatchView({ data }) {
           e('span', { style: { fontWeight: 700 } }, `${g.away} @ ${g.home}`),
           e('span', { style: { color: LV[g.level]?.[1] || 'var(--text3)', textAlign: 'right' } }, g.summary)),
         g.wind != null && e('div', { style: { fontSize: 10, color: 'var(--text3)' } },
-          `${ko(g.kickoff)}${g.venue ? ` · ${g.venue}` : ''} · ${g.temp}°F · wind ${g.wind} mph${g.gust ? ` (gusts ${g.gust})` : ''}${g.snow_in ? ` · snow ${g.snow_in}"` : ''}${g.rain_in ? ` · rain ${g.rain_in}"` : ''}`))))),
+          `${ko(g.kickoff)}${g.venue ? ` · ${g.venue}` : ''} · ${g.temp}°F · wind ${g.wind} mph${g.gust ? ` (gusts ${g.gust})` : ''}${g.snow_in ? ` · snow ${g.snow_in}"` : ''}${g.rain_in ? ` · rain ${g.rain_in}"` : ''}${g.model ? ` · model: ${g.model}` : ''}${g.conditions ? ` · ESPN: ${g.conditions}` : ''}`))))),
     // leagues to update, numbered like Optimal Lineup
     upd.map((r, idx) => e(Card, { key: r.league },
       e('div', { className: 'card-header' },

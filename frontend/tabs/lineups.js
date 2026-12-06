@@ -363,6 +363,11 @@ function WeatherWatchView({ data }) {
       e(StatTile, { value: sm.affected_starts ?? 0, label: 'Starts Affected', color: 'var(--accent4)' }),
       e(StatTile, { value: sm.bad_games ?? 0, label: 'Bad-Weather Games', color: 'var(--accent2)' }),
       e(StatTile, { value: sm.moderate_games ?? 0, label: 'Moderate Games', color: 'var(--accent3)' })),
+    // penalties this run used (the user's own values if they changed them in Weather Impact)
+    data.penalties && e('div', { style: { fontSize: 11, color: 'var(--text3)', margin: '0 0 8px' } },
+      `${data.custom ? '⚙️ Your penalties' : 'Penalties'} — Bad: ` + ['QB', 'WR', 'TE', 'K'].map(p => `${p} −${+(data.penalties.bad[p] * 100).toFixed(1)}%`).join(' · ')
+      + ' | Moderate: ' + ['QB', 'WR', 'TE', 'K'].map(p => `${p} −${+(data.penalties.moderate[p] * 100).toFixed(1)}%`).join(' · ')
+      + ' (change in Dynasty → Weather Impact)'),
     // weather strip: tap for every game's forecast
     e('details', { className: 'card', style: { padding: '10px 12px' } },
       e('summary', { style: { cursor: 'pointer', fontSize: 12, lineHeight: 1.5 } },
@@ -470,7 +475,7 @@ FF.tab({ id: 'lineups', label: 'Lineups', icon: '⚡', groups: [
     { id: 'questionable', title: 'Questionable', sub: 'Questionable starters (game-time decisions)', icon: '⚠️', tint: 'orange',
       endpoint: '/alerts/questionable-starters', view: AlertsView, viewProps: { type: 'questionable' }, badge: d => cnt((d.results || []).length, 'orange') },
     { id: 'weather', title: 'Weather Watch', sub: 'Bad-weather games and your starters in them', icon: '🌧️', tint: 'blue',
-      endpoint: '/analysis/weather-watch', view: WeatherWatchView, badge: d => d.summary && cnt(d.summary.leagues_to_update, 'orange') },
+      endpoint: '/analysis/weather-watch', view: WeatherWatchView, body: () => ({ penalties: WxPen.get() }), badge: d => d.summary && cnt(d.summary.leagues_to_update, 'orange') },
     { id: 'sf-qb', title: 'Non-QB in Superflex', sub: 'RB/WR/TE starting in a Superflex slot', icon: '🏈', tint: 'orange',
       endpoint: '/alerts/superflex-non-qb', view: SuperflexView, badge: d => d.summary && cnt(d.summary.fixable, 'red') },
     { id: 'bye', title: 'Starters on Bye', sub: 'Byes still in a lineup', icon: '📅', tint: 'red',

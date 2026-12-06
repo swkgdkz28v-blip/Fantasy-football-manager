@@ -5996,7 +5996,7 @@ async def get_weather_watch(req: UserRequest):
     # 2) your starters in Moderate/Bad games, and swaps the weather would flip
     fetched = await asyncio.gather(*[asyncio.gather(get_rosters(lg["league_id"]), get_league_users(lg["league_id"]),
                                                     get_matchups(lg["league_id"], week)) for lg in leagues])
-    affected, swaps = {}, []
+    affected, swaps, by_league = {}, [], []
 
     def adj(pid, base):
         p = players_db.get(pid) or {}
@@ -6018,6 +6018,8 @@ async def get_weather_watch(req: UserRequest):
         bench = [str(x) for x in (my.get("players") or []) if str(x) not in set(starters) and str(x) not in reserve]
         tname = _team_name(my, league_users, user.get("display_name", ""))
         used = set()
+        lrow = {"order": len(by_league), "league": lg["name"], "team": tname, "swaps": [], "keep": []}
+        by_league.append(lrow)
         for i, pid in enumerate(starters):
             if not pid or pid == "0" or i >= len(slots):
                 continue
@@ -6044,16 +6046,23 @@ async def get_weather_watch(req: UserRequest):
                     continue
                 bv, bg = adj(b, float(proj_map.get(b, 0) or 0))
                 if bv >= new + 0.5 and (best is None or bv > best[1]):     # ignore coin-flip swaps under half a point
-                    best = (b, bv, bg)
+                    best = (b, bv, bg, round(float(proj_map.get(b, 0) or 0), 1))
+            if not (best and (stats_map.get(pid, {}).get("gp") or 0) < 1):
+                lrow["keep"].append({"name": player_name(p) or pid, "position": p.get("position"), "slot": slots[i],
+                                     "proj": round(base, 1), "adj": new, "level": g["level"], "summary": g["summary"],
+                                     "locked": (stats_map.get(pid, {}).get("gp") or 0) >= 1})
             if best and (stats_map.get(pid, {}).get("gp") or 0) < 1:
                 used.add(best[0])
                 bp = players_db.get(best[0]) or {}
                 swaps.append({"league": lg["name"], "team": tname, "slot": slots[i],
-                              "out": {"name": player_name(p) or pid, "position": p.get("position"), "proj": round(base, 1), "adj": new,
+                              "out": {"name": player_name(p) or pid, "position": p.get("position"), "team": p.get("team"), "proj": round(base, 1), "adj": new,
                                       "level": g["level"], "summary": g["summary"]},
                               "in": {"name": player_name(bp) or best[0], "position": bp.get("position"), "team": bp.get("team"),
-                                     "proj": best[1], "weather": best[2]["level"] if best[2] else None},
+                                     "proj": best[1], "base": best[3],          # bench player is weather-adjusted too
+                                     "weather": best[2]["level"] if best[2] else None,
+                                     "summary": best[2]["summary"] if best[2] else None},
                               "gain": round(best[1] - new, 1)})
+                lrow["swaps"].append(swaps[-1])
     aff = []
     for a in affected.values():
         a["proj"] = round(sum(a["proj"]) / len(a["proj"]), 1)
@@ -6065,8 +6074,12 @@ async def get_weather_watch(req: UserRequest):
     return {"week": week,
             "summary": {"bad_games": sum(g["level"] == "bad" for g in games), "moderate_games": sum(g["level"] == "moderate" for g in games),
                         "affected_players": len(aff), "affected_starts": sum(a["leagues"] for a in aff), "swaps": len(swaps),
+                        "leagues_to_update": sum(1 for l in by_league if l["swaps"]),
                         "pending": sum(g["level"] == "pending" for g in games)},
             "games": games, "affected": aff, "swaps": swaps,
+            "update": [l for l in by_league if l["swaps"]],
+            "keep": [l for l in by_league if not l["swaps"] and l["keep"]],
+            "no_impact": [l["league"] for l in by_league if not l["swaps"] and not l["keep"]],
             "note": "Bad = wind over 15 mph, heavy rain or snow during the game window: QB −25%, WR/TE/K −10%. "
                     "Moderate = wind 10–15 mph or rain: half that. RBs and defenses aren't adjusted. Domes and retractable roofs are skipped. "
                     "Forecasts from Open-Meteo; checked up to 5 days ahead."}

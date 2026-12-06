@@ -499,6 +499,7 @@ function App() {
     try {
       const body = { username, week };
       if (f.needs) body[NEEDS[f.needs].field] = input.trim();
+      if (f.body) { try { Object.assign(body, f.body({ username, week }) || {}); } catch (_) {} }   // feature-specific extras
       const [data, sched] = await Promise.all([API.post(f.endpoint, body), scheduleFor(username, week)]);
       addOpponents(data, sched);
       setResults(r => ({ ...r, [key]: { loading: false, data, error: null, at: Date.now() } }));

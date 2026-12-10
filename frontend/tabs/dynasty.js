@@ -851,9 +851,51 @@ function LeagueExportView({ data }) {
         JSON.stringify(x, null, 1).slice(0, 6000) + (JSON.stringify(x, null, 1).length > 6000 ? '\n… (full version is copied)' : ''))));
 }
 
+// ── PLAYOFF TRACKER VIEW ──────────────────────────────────────────────────────
+function PlayoffTrackerView({ data }) {
+  useNotesVersion();
+  if (!data?.groups) return null;
+  const g = data.groups, sm = data.summary || {};
+  const CL = { clinched: ['✅ CLINCHED', 'var(--accent)'], eliminated: ['❌ ELIMINATED', 'var(--accent2)'], magic: ['🔢 MAGIC', 'var(--accent4)'], elim: ['⏳ ELIM', 'var(--accent3)'] };
+  const chip = c => { if (!c || !CL[c.code]) return null; const [t, col] = CL[c.code];
+    return e('span', { style: { fontSize: 10, fontWeight: 800, color: col, border: `1px solid ${col}`, borderRadius: 6, padding: '1px 6px', whiteSpace: 'nowrap', flexShrink: 0 } }, c.number != null ? `${t} ${c.number}` : t); };
+  const sec = (t, n, color) => e('div', { style: { fontSize: 12, fontWeight: 800, color, letterSpacing: 0.5, margin: '14px 0 6px', textTransform: 'uppercase' } }, `${t} (${n})`);
+  const when = x => x.phase === 'FINAL WEEK' ? 'Final regular-season week' : x.weeks_to_playoffs <= 0 ? 'Playoffs start now'
+    : `Playoffs in ${x.weeks_to_playoffs} week${x.weeks_to_playoffs === 1 ? '' : 's'} (Week ${x.playoff_start})`;
+  const row = (x, color, line, dim) => e('div', { key: x.league_id, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px',
+      background: 'var(--surface)', border: '1px solid var(--border)', borderLeft: `4px solid ${color}`, borderRadius: 10, marginBottom: 6, opacity: dim ? 0.8 : 1 } },
+    e('div', { style: { minWidth: 38, textAlign: 'center' } },
+      e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.5rem', lineHeight: 1, color } }, `#${x.seed}`),
+      e('div', { style: { fontSize: 9, color: 'var(--text3)' } }, 'seed')),
+    e('div', { style: { flex: 1, minWidth: 0 } },
+      e('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+        e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } }, x.league),
+        e(NoteIcon, { league: x.league }), chip(x.clinch)),
+      e('div', { style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${x.team} · ${x.record} · ${x.playoff_teams} make it`),
+      e('div', { style: { fontSize: 12, fontWeight: 700, color, marginTop: 2 } }, line)));
+  return e('div', null,
+    e('div', { className: 'stat-row' },
+      e(StatTile, { value: sm.live ?? 0, label: 'Playoffs: Alive', color: 'var(--accent)' }),
+      e(StatTile, { value: sm.soon ?? 0, label: 'Starting Soon', color: 'var(--accent4)' }),
+      e(StatTile, { value: sm.out_playoffs ?? 0, label: 'Out in Playoffs', color: 'var(--accent3)' }),
+      e(StatTile, { value: sm.missed ?? 0, label: 'Missed', color: 'var(--accent2)' })),
+    g.live.length > 0 && sec('🏆 Playoffs in progress', g.live.length, 'var(--accent)'),
+    g.live.map(x => row(x, x.champion ? 'var(--accent3)' : 'var(--accent)',
+      x.champion ? '🏆 Champion' : `${x.status.replace('Alive — ', '')}${x.opponent ? ` vs ${x.opponent}` : ''}`)),
+    g.soon.length > 0 && sec('⏳ Playoffs starting soon', g.soon.length, 'var(--accent4)'),
+    g.soon.map(x => row(x, x.seed <= x.playoff_teams ? 'var(--accent4)' : 'var(--text3)', `${when(x)} · ${x.seed <= x.playoff_teams ? `in a spot${x.seed <= x.byes ? ' · bye' : ''}` : 'outside a spot'}`)),
+    g.out_playoffs.length > 0 && sec('❌ Eliminated in the playoffs', g.out_playoffs.length, 'var(--accent3)'),
+    g.out_playoffs.map(x => row(x, 'var(--accent3)', x.status, true)),
+    g.missed.length > 0 && sec('⛔ Missed the playoffs', g.missed.length, 'var(--accent2)'),
+    g.missed.map(x => row(x, 'var(--accent2)', x.clinch ? 'Mathematically eliminated' : x.status, true)),
+    data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note));
+}
+
 // ── DYNASTY TAB LIST ─────────────────────────────────────────────────────
 FF.tab({ id: 'dynasty', label: 'Dynasty', icon: '🏆', groups: [
   { label: 'Team strength', features: [
+    { id: 'playoff-tracker', title: 'Playoff Tracker', sub: 'Playoffs live, weeks to go, or done — by seed', icon: '🗓️', tint: 'green',
+      endpoint: '/analysis/playoff-tracker', view: PlayoffTrackerView, badge: d => d.summary && (d.summary.live ? { n: d.summary.live, color: 'green' } : null) },
     { id: 'playoff-picture', title: 'Playoff Picture', sub: 'In a spot by seed, the rest by odds', icon: '🎟️', tint: 'green',
       endpoint: '/analysis/playoff-picture', view: PlayoffPictureView, badge: d => d.summary && { n: `${d.summary.in}/${d.summary.leagues}`, color: 'green' } },
     { id: 'power-rankings', title: 'Power Rankings', sub: 'All your teams, best to worst', icon: '🏆', tint: 'orange',

@@ -4850,6 +4850,7 @@ async def get_playoff_calendar(req: UserRequest):
             "playoff_start": pws, "playoff_start_date": po_first, "championship_week": final_week,
             "playoff_teams": spots, "byes": byes, "two_week_final": rtype == 1, "two_week_rounds": rtype == 2,
             "weeks_to_playoffs": max(pws - current_week, 0), "standing": standing,
+            "seed": seed, "order": len(rows), "roster_id": my["roster_id"],
         })
     rows.sort(key=lambda r: (r["phase"] == "COMPLETE", r["playoff_start"], r["league"].lower()))
     groups = []
@@ -6306,3 +6307,59 @@ async def get_weather_impact(req: WeatherImpactRequest):
             "note": "Actual game-time weather from Open-Meteo's historical data, same Bad/Moderate rules as Weather Watch. "
                     "Effect = how your starters in that weather scored vs projection, minus how your starters in clear/dome "
                     "games did that week. Each player counts once per week (averaged across your leagues)."}
+
+
+
+# ── PLAYOFF TRACKER (replaces Playoff Calendar) ──────────────────────────────
+
+@router.post("/analysis/playoff-tracker")
+async def get_playoff_tracker(req: UserRequest):
+    """Every league in four groups: playoffs in progress (you're alive), playoffs starting soon (weeks to go),
+    eliminated in the playoffs, missed the playoffs (incl. mathematically eliminated before the season ends).
+    Each group is sorted by your seed, ties in Sleeper league order."""
+    cal = await get_playoff_calendar(req)
+    user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
+    by_id = {lg["league_id"]: lg for lg in leagues}
+    rows = [r for g in cal["groups"] for r in g["leagues"]]
+    extra = await asyncio.gather(*[asyncio.gather(get_rosters(r["league_id"]), get_league_users(r["league_id"]),
+                                                  get_bracket(r["league_id"], "winners")) for r in rows])
+    groups = {"live": [], "soon": [], "out_playoffs": [], "missed": []}
+    for r, (rosters, league_users, wb) in zip(rows, extra):
+        lg = by_id.get(r["league_id"]) or {}
+        st = lg.get("settings") or {}
+        code = r["standing"]["code"]
+        me = r["roster_id"]
+        tname = {x["roster_id"]: _team_name(x, league_users, f"Team {x['roster_id']}") for x in rosters}
+        item = {k: r[k] for k in ("league_id", "league", "team", "record", "seed", "order", "playoff_teams", "byes",
+                                  "playoff_start", "playoff_start_date", "regular_season_end", "championship_week",
+                                  "weeks_to_playoffs", "phase")}
+        item["status"] = r["standing"]["text"]
+        if r["phase"] in ("REGULAR SEASON", "FINAL WEEK"):
+            wins = {x["roster_id"]: (x.get("settings") or {}).get("wins", 0) + 0.5 * (x.get("settings") or {}).get("ties", 0) for x in rosters}
+            left = (r["regular_season_end"] - current_week + 1) * (2 if st.get("league_average_match") else 1)
+            clinch = _clinch_math(me, list(wins), wins, r["playoff_teams"], max(left, 0),
+                                  lambda rid: tname.get(rid, f"Team {rid}"), r["seed"] <= r["playoff_teams"])
+            item["clinch"] = clinch
+            (groups["missed"] if (clinch or {}).get("code") == "eliminated" else groups["soon"]).append(item)
+        elif code in ("ALIVE", "CHAMPION"):
+            # current playoff game: the undecided bracket game you're in
+            cur = next((m for m in sorted(wb or [], key=lambda m: m.get("r") or 0)
+                        if me in (m.get("t1"), m.get("t2")) and m.get("w") is None), None)
+            if cur:
+                opp = cur.get("t2") if cur.get("t1") == me else cur.get("t1")
+                item["opponent"] = tname.get(opp) if opp else "TBD"
+            item["champion"] = code == "CHAMPION"
+            groups["live"].append(item)
+        elif code in ("ELIMINATED", "FINISHED"):
+            groups["out_playoffs"].append(item)
+        else:                                   # MISSED or consolation bracket
+            groups["missed"].append(item)
+    for k in groups:
+        groups[k].sort(key=lambda x: (not x.get("champion", False) if k == "live" else 0, x["seed"], x["order"]))
+    return {"current_week": current_week, "season": season, "groups": groups,
+            "summary": {"live": len(groups["live"]), "soon": len(groups["soon"]), "out_playoffs": len(groups["out_playoffs"]),
+                        "missed": len(groups["missed"]),
+                        "clinched": sum(1 for x in groups["soon"] if (x.get("clinch") or {}).get("code") == "clinched"),
+                        "next_weeks": min((x["weeks_to_playoffs"] for x in groups["soon"]), default=None)},
+            "note": "Seeds use wins then points for (your league's tiebreakers may differ). ✅/❌ and magic/elimination "
+                    "numbers go by wins only and assume you lose ties. Mathematically eliminated teams move to Missed."}

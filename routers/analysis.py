@@ -6314,16 +6314,17 @@ async def get_weather_impact(req: WeatherImpactRequest):
 
 @router.post("/analysis/playoff-tracker")
 async def get_playoff_tracker(req: UserRequest):
-    """Every league in four groups: playoffs in progress (you're alive), playoffs starting soon (weeks to go),
-    eliminated in the playoffs, missed the playoffs (incl. mathematically eliminated before the season ends).
-    Each group is sorted by your seed, ties in Sleeper league order."""
+    """Every league in five groups, in this order:
+    1 playoff game this week (by seed) · 2 fighting for a spot — not clinched, not eliminated (most urgent first)
+    · 3 bye watch — clinched but the first-round bye is still in play, or on a playoff bye this week
+    · 4 clinched — spot and bye question settled · 5 eliminated — playoff exits, missed, consolation, math-eliminated."""
     cal = await get_playoff_calendar(req)
     user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
     by_id = {lg["league_id"]: lg for lg in leagues}
     rows = [r for g in cal["groups"] for r in g["leagues"]]
     extra = await asyncio.gather(*[asyncio.gather(get_rosters(r["league_id"]), get_league_users(r["league_id"]),
                                                   get_bracket(r["league_id"], "winners")) for r in rows])
-    groups = {"live": [], "soon": [], "out_playoffs": [], "missed": []}
+    G = {"game": [], "fight": [], "bye": [], "clinched": [], "out": []}
     for r, (rosters, league_users, wb) in zip(rows, extra):
         lg = by_id.get(r["league_id"]) or {}
         st = lg.get("settings") or {}
@@ -6336,30 +6337,67 @@ async def get_playoff_tracker(req: UserRequest):
         item["status"] = r["standing"]["text"]
         if r["phase"] in ("REGULAR SEASON", "FINAL WEEK"):
             wins = {x["roster_id"]: (x.get("settings") or {}).get("wins", 0) + 0.5 * (x.get("settings") or {}).get("ties", 0) for x in rosters}
-            left = (r["regular_season_end"] - current_week + 1) * (2 if st.get("league_average_match") else 1)
-            clinch = _clinch_math(me, list(wins), wins, r["playoff_teams"], max(left, 0),
-                                  lambda rid: tname.get(rid, f"Team {rid}"), r["seed"] <= r["playoff_teams"])
+            left = max((r["regular_season_end"] - current_week + 1) * (2 if st.get("league_average_match") else 1), 0)
+            name_of = lambda rid: tname.get(rid, f"Team {rid}")
+            clinch = _clinch_math(me, list(wins), wins, r["playoff_teams"], left, name_of, r["seed"] <= r["playoff_teams"])
             item["clinch"] = clinch
-            (groups["missed"] if (clinch or {}).get("code") == "eliminated" else groups["soon"]).append(item)
-        elif code in ("ALIVE", "CHAMPION"):
-            # current playoff game: the undecided bracket game you're in
-            cur = next((m for m in sorted(wb or [], key=lambda m: m.get("r") or 0)
-                        if me in (m.get("t1"), m.get("t2")) and m.get("w") is None), None)
-            if cur:
-                opp = cur.get("t2") if cur.get("t1") == me else cur.get("t1")
-                item["opponent"] = tname.get(opp) if opp else "TBD"
-            item["champion"] = code == "CHAMPION"
-            groups["live"].append(item)
-        elif code in ("ELIMINATED", "FINISHED"):
-            groups["out_playoffs"].append(item)
-        else:                                   # MISSED or consolation bracket
-            groups["missed"].append(item)
-    for k in groups:
-        groups[k].sort(key=lambda x: (not x.get("champion", False) if k == "live" else 0, x["seed"], x["order"]))
-    return {"current_week": current_week, "season": season, "groups": groups,
-            "summary": {"live": len(groups["live"]), "soon": len(groups["soon"]), "out_playoffs": len(groups["out_playoffs"]),
-                        "missed": len(groups["missed"]),
-                        "clinched": sum(1 for x in groups["soon"] if (x.get("clinch") or {}).get("code") == "clinched"),
-                        "next_weeks": min((x["weeks_to_playoffs"] for x in groups["soon"]), default=None)},
-            "note": "Seeds use wins then points for (your league's tiebreakers may differ). ✅/❌ and magic/elimination "
-                    "numbers go by wins only and assume you lose ties. Mathematically eliminated teams move to Missed."}
+            c = (clinch or {}).get("code")
+            if c == "eliminated":
+                item["line"] = "Mathematically eliminated"; item["kind"] = 3
+                G["out"].append(item)
+            elif c in ("magic", "elim"):
+                item["line"] = ("Holding on — in a spot, not clinched" if c == "magic" else "Chasing — outside a spot") + \
+                               f" · playoffs in {r['weeks_to_playoffs']} wk" + ("s" if r["weeks_to_playoffs"] != 1 else "")
+                item["urgency"] = clinch.get("number", 99)
+                G["fight"].append(item)
+            else:                                           # playoff spot clinched → is the bye still in play?
+                if not r["byes"]:
+                    item["line"] = "Clinched"
+                    G["clinched"].append(item)
+                    continue
+                bye = _clinch_math(me, list(wins), wins, r["byes"], left, name_of, r["seed"] <= r["byes"])
+                item["bye"] = bye
+                b = (bye or {}).get("code")
+                if b == "clinched":
+                    item["line"] = "Clinched · bye locked"; G["clinched"].append(item)
+                elif b == "eliminated":
+                    item["line"] = "Clinched · no bye, plays round 1"; G["clinched"].append(item)
+                else:
+                    item["line"] = ("Clinched · holding a bye seed" if b == "magic" else "Clinched · chasing a bye")
+                    item["urgency"] = (bye or {}).get("number", 99)
+                    G["bye"].append(item)
+        elif code == "ALIVE":
+            rtype = int(st.get("playoff_round_type") or 0)
+            idx = current_week - r["playoff_start"]
+            cur_round = idx // 2 + 1 if rtype == 2 else idx + 1
+            game = next((m for m in wb or [] if m.get("r") == cur_round and me in (m.get("t1"), m.get("t2"))), None)
+            rounds = max((m.get("r") or 0) for m in wb) if wb else 1
+            if rtype == 1 and cur_round > rounds:          # second week of a two-week final
+                game = next((m for m in wb or [] if m.get("r") == rounds and me in (m.get("t1"), m.get("t2"))), None)
+            if game:
+                opp = game.get("t2") if game.get("t1") == me else game.get("t1")
+                item["line"] = f"{item['status'].replace('Alive — ', '')} vs {tname.get(opp, 'TBD') if opp else 'TBD'}"
+                G["game"].append(item)
+            else:
+                nxt = cur_round + 1
+                wk = r["playoff_start"] + (nxt - 1) * (2 if rtype == 2 else 1)
+                item["line"] = f"On a bye this week — plays round {nxt} (Week {wk})"
+                item["urgency"] = -1                        # byes in progress sit at the top of Bye watch
+                G["bye"].append(item)
+        elif code in ("CHAMPION", "FINISHED", "ELIMINATED"):
+            item["line"] = "🏆 Champion" if code == "CHAMPION" else item["status"]
+            item["kind"] = 1
+            G["out"].append(item)
+        else:                                               # missed, or playing in the consolation bracket
+            item["line"] = "Consolation bracket" if code == "CONSOLATION" else "Missed the playoffs"
+            item["kind"] = 2
+            G["out"].append(item)
+    G["game"].sort(key=lambda x: (x["seed"], x["order"]))
+    G["fight"].sort(key=lambda x: (x.get("urgency", 99), x["seed"], x["order"]))
+    G["bye"].sort(key=lambda x: (x.get("urgency", 99), x["seed"], x["order"]))
+    G["clinched"].sort(key=lambda x: (x["seed"], x["order"]))
+    G["out"].sort(key=lambda x: (x.get("kind", 9), x["seed"], x["order"]))
+    return {"current_week": current_week, "season": season, "groups": G,
+            "summary": {k: len(v) for k, v in G.items()},
+            "note": "Fighting and Bye watch are sorted by urgency (smallest magic/elimination number first). Seeds use wins "
+                    "then points for; clinch math goes by wins only and assumes you lose ties, so ✅/❌ are never early."}

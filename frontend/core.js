@@ -385,6 +385,20 @@ function SettingsSheet({ username, me, onSave, onClearCache, onClose }) {
     e('div', { className: 'version' }, `Fantasy Manager ${APP_VERSION}`));
 }
 
+// ── SAFETY NET: a screen that crashes shows a message instead of blanking the whole app ──
+class ViewBoundary extends React.Component {
+  constructor(props) { super(props); this.state = { err: null }; }
+  static getDerivedStateFromError(err) { return { err }; }
+  componentDidUpdate(prev) { if (prev.stamp !== this.props.stamp && this.state.err) this.setState({ err: null }); }
+  render() {
+    if (!this.state.err) return this.props.children;
+    return e(Alert, { type: 'error', title: 'This screen hit a problem' },
+      e('p', null, 'Something in this screen’s data couldn’t be displayed. Tap Run again; if it keeps happening, send Claude a screenshot of the message below.'),
+      e('p', { style: { fontSize: 10, color: 'var(--text3)' } }, String(this.state.err && this.state.err.message || this.state.err)),
+      e('button', { className: 'secondary', style: { marginTop: 10 }, onClick: this.props.onRun }, 'Run again'));
+  }
+}
+
 // ── FEATURE SCREEN ────────────────────────────────────────────────────────────
 function FeatureScreen({ f, week, entry, input, setInput, onRun, onBack, isFav, onToggleFav, leagues }) {
   const need = f.needs ? NEEDS[f.needs] : null;
@@ -396,7 +410,8 @@ function FeatureScreen({ f, week, entry, input, setInput, onRun, onBack, isFav, 
       e('p', null, entry.error),
       e('button', { className: 'secondary', style: { marginTop: 10 }, onClick: onRun }, 'Try again'));
     if (!entry.data) return null;
-    return View ? e(View, { data: entry.data, ...(f.viewProps || {}) }) : e(GenericView, { data: entry.data });
+    return e(ViewBoundary, { onRun, stamp: entry.at || entry.data },
+      View ? e(View, { data: entry.data, ...(f.viewProps || {}) }) : e(GenericView, { data: entry.data }));
   };
   return e('div', null,
     e('div', { className: 'nav-header' },

@@ -855,7 +855,10 @@ function LeagueExportView({ data }) {
 function PlayoffTrackerView({ data }) {
   useNotesVersion();
   if (!data?.groups) return null;
-  const G = data.groups, sm = data.summary || {};
+  // tolerate results saved by an earlier version of this screen (different group names)
+  const G = { game: [], fight: [], bye: [], clinched: [], out: [], ...data.groups }, sm = data.summary || {};
+  if (!data.groups.game && (data.groups.live || data.groups.soon)) return e(Alert, { type: 'info', title: 'Saved result is from the old layout' },
+    e('p', null, 'Tap ↻ at the top to run Playoff Tracker again.'));
   const CL = { clinched: ['✅ CLINCHED', 'var(--accent)'], eliminated: ['❌ OUT', 'var(--accent2)'], magic: ['🔢 MAGIC', 'var(--accent4)'], elim: ['⏳ ELIM', 'var(--accent3)'] };
   const chip = (c, prefix) => { if (!c || !CL[c.code] || c.code === 'clinched' || c.code === 'eliminated') return null; const [t, col] = CL[c.code];
     return e('span', { style: { fontSize: 10, fontWeight: 800, color: col, border: `1px solid ${col}`, borderRadius: 6, padding: '1px 6px', whiteSpace: 'nowrap', flexShrink: 0 } }, `${prefix || ''}${t} ${c.number}`); };

@@ -898,6 +898,53 @@ function PlayoffTrackerView({ data }) {
     data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note));
 }
 
+// ── TEAM TAGS VIEW (MattSB only) ──────────────────────────────────────────────
+function TeamTagsView({ data }) {
+  useNotesVersion();
+  if (!data?.groups) return null;
+  const G = { exceeded: [], met: [], failed: [], untagged: [], ...data.groups }, sm = data.summary || {};
+  const GR = { exceeded: ['🚀 Exceeded expectations', 'var(--accent)'], met: ['✅ Met expectations', 'var(--accent4)'], failed: ['📉 Failed to perform', 'var(--accent2)'] };
+  const TC = { 1: 'var(--accent)', 2: 'var(--accent4)', 3: 'var(--accent3)', 4: 'var(--purple)' };
+  const row = (x, color) => e('div', { key: x.league_id, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px',
+      background: 'var(--surface)', border: '1px solid var(--border)', borderLeft: `4px solid ${color}`, borderRadius: 10, marginBottom: 6 } },
+    x.tier ? e('div', { style: { minWidth: 62, textAlign: 'center' } },
+      e('div', { style: { fontSize: 11, fontWeight: 900, color: TC[x.tier], border: `1px solid ${TC[x.tier]}`, borderRadius: 6, padding: '2px 4px' } }, x.tag),
+      e('div', { style: { fontSize: 9, color: 'var(--text3)', marginTop: 2 } }, x.tier_name)) : null,
+    e('div', { style: { flex: 1, minWidth: 0 } },
+      e('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+        e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } }, x.league),
+        e(NoteIcon, { league: x.league })),
+      e('div', { style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${x.team} · ${x.record} · #${x.seed} seed`),
+      e('div', { style: { fontSize: 12, fontWeight: 700, color, marginTop: 2 } },
+        `${x.reality}${x.so_far && x.grade ? ' · so far' : ''}`,
+        x.bad_tag ? e('span', { style: { color: 'var(--accent2)', fontWeight: 600 } }, ` · unreadable tag "${x.bad_tag}"`) : null)));
+  const sec = (k, n) => n > 0 && e('div', { style: { fontSize: 12, fontWeight: 800, color: GR[k][1], letterSpacing: 0.5, margin: '14px 0 6px', textTransform: 'uppercase' } }, `${GR[k][0]} (${n})`);
+  return e('div', null,
+    e('div', { className: 'stat-row' },
+      e(StatTile, { value: sm.exceeded ?? 0, label: 'Exceeded', color: 'var(--accent)' }),
+      e(StatTile, { value: sm.met ?? 0, label: 'Met', color: 'var(--accent4)' }),
+      e(StatTile, { value: sm.failed ?? 0, label: 'Failed', color: 'var(--accent2)' }),
+      e(StatTile, { value: sm.untagged ?? 0, label: 'Untagged', color: 'var(--text3)' })),
+    !data.season_over && e('div', { style: { fontSize: 11, color: 'var(--text3)', margin: '0 0 8px' } }, 'Season still going: grades are "so far," from current standings and playoff results.'),
+    // by preseason tier
+    data.by_tier?.length > 0 && e(Card, null,
+      e('div', { className: 'card-title', style: { marginBottom: 6 } }, 'By preseason tier'),
+      e('div', { style: { display: 'flex', fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: 0.5, paddingBottom: 4, borderBottom: '1px solid var(--border)' } },
+        e('span', { style: { flex: 2 } }, 'Tier'), e('span', { style: { flex: 1, textAlign: 'right' } }, 'Exceeded'),
+        e('span', { style: { flex: 1, textAlign: 'right' } }, 'Met'), e('span', { style: { flex: 1, textAlign: 'right' } }, 'Failed')),
+      data.by_tier.map(t => e('div', { key: t.tier, style: { display: 'flex', fontSize: 13, padding: '6px 0', borderBottom: '1px solid var(--border)' } },
+        e('span', { style: { flex: 2, fontWeight: 700, color: TC[t.tier] } }, `${t.tier} ${t.name}`),
+        e('span', { style: { flex: 1, textAlign: 'right', color: t.exceeded ? 'var(--accent)' : 'var(--text3)' } }, t.exceeded),
+        e('span', { style: { flex: 1, textAlign: 'right', color: t.met ? 'var(--accent4)' : 'var(--text3)' } }, t.met),
+        e('span', { style: { flex: 1, textAlign: 'right', color: t.failed ? 'var(--accent2)' : 'var(--text3)' } }, t.failed)))),
+    ['exceeded', 'met', 'failed'].map(k => e('div', { key: k }, sec(k, G[k].length), G[k].map(x => row(x, GR[k][1])))),
+    G.untagged.length > 0 && e('details', { className: 'card', style: { borderLeft: '3px solid var(--text3)', padding: '10px 12px', marginTop: 10 } },
+      e('summary', { style: { cursor: 'pointer', fontSize: 13, fontWeight: 800, color: 'var(--text3)' } },
+        `🏷️ Untagged (${G.untagged.length})${G.untagged.some(x => x.bad_tag) ? ` · ${G.untagged.filter(x => x.bad_tag).length} unreadable` : ''}`),
+      e('div', { style: { marginTop: 8 } }, G.untagged.map(x => row(x, x.bad_tag ? 'var(--accent2)' : 'var(--text3)')))),
+    data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note));
+}
+
 // ── DYNASTY TAB LIST ─────────────────────────────────────────────────────
 FF.tab({ id: 'dynasty', label: 'Dynasty', icon: '🏆', groups: [
   { label: 'Team strength', features: [
@@ -917,6 +964,8 @@ FF.tab({ id: 'dynasty', label: 'Dynasty', icon: '🏆', groups: [
       endpoint: '/analysis/league-export', view: LeagueExportView, needs: 'league' },
   ]},
   { label: 'Season review', features: [
+    { id: 'team-tags', title: 'Team Tags', sub: 'Preseason tag vs reality: exceeded, met, failed', icon: '🔖', tint: 'purple',
+      endpoint: '/analysis/team-tags', view: TeamTagsView, onlyFor: u => u === 'mattsb' },
     { id: 'weather-impact', title: 'Weather Impact', sub: 'How weather really hit your starters, by position', icon: '🌧️', tint: 'blue',
       endpoint: '/analysis/weather-impact', view: WeatherImpactView, body: wxiBody },
   ]},

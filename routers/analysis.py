@@ -6453,11 +6453,13 @@ async def get_team_tags(req: UserRequest):
         done = r["phase"] == "COMPLETE" or code in ("CHAMPION", "FINISHED")
         so_far = not done
         lost_final = bool(final and final.get("l") == me)
+        third = any(m.get("p") == 3 and m.get("w") == me for m in wb or [])
+        finish = 1 if won_title else 2 if lost_final else 3 if third else None      # only once decided
         reality = ("🏆 Champion" if won_title else "Lost the final" if lost_final else "In the final" if in_final
                    else r["standing"]["text"])
         item = {"league_id": r["league_id"], "league": r["league"], "team": r["team"], "record": r["record"],
                 "seed": seed, "playoff_teams": spots, "byes": byes, "phase": r["phase"], "reality": reality,
-                "so_far": so_far, "order": r["order"]}
+                "so_far": so_far, "order": r["order"], "finish": finish}
         if t is None or "bad" in t:
             item["bad_tag"] = (t or {}).get("bad")
             groups["untagged"].append(item)
@@ -6479,10 +6481,14 @@ async def get_team_tags(req: UserRequest):
     tagged = [x for k in ("exceeded", "met", "failed") for x in groups[k]]
     by_tier = {}
     for x in tagged:
-        b = by_tier.setdefault(x["tier"], {"tier": x["tier"], "name": TAG_TIERS[x["tier"]], "exceeded": 0, "met": 0, "failed": 0})
+        b = by_tier.setdefault(x["tier"], {"tier": x["tier"], "name": TAG_TIERS[x["tier"]], "exceeded": 0, "met": 0, "failed": 0,
+                                           "top3": 0, "first": 0, "second": 0, "third": 0})
         b[x["grade"]] += 1
+        if x.get("finish"):
+            b["top3"] += 1
+            b[{1: "first", 2: "second", 3: "third"}[x["finish"]]] += 1
     return {"season": season, "groups": groups, "by_tier": [by_tier[k] for k in sorted(by_tier)],
-            "summary": {k: len(v) for k, v in groups.items()},
+            "summary": {**{k: len(v) for k, v in groups.items()}, "top3": sum(1 for x in tagged if x.get("finish"))},
             "season_over": all(not x["so_far"] for x in tagged) if tagged else False,
             "note": "Grades are 'so far' until each league's season ends. Juggernaut: final = exceeded, playoffs = met. "
                     "Contender: bye or a playoff win = exceeded, playoffs = met. Fringe: playoffs = exceeded, within 2 seeds "

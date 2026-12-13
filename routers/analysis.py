@@ -6401,3 +6401,89 @@ async def get_playoff_tracker(req: UserRequest):
             "summary": {k: len(v) for k, v in G.items()},
             "note": "Fighting and Bye watch are sorted by urgency (smallest magic/elimination number first). Seeds use wins "
                     "then points for; clinch math goes by wins only and assumes you lose ties, so ✅/❌ are never early."}
+
+
+# ── TEAM TAGS (MattSB only): preseason expectation tag vs what actually happened ──
+import re as _re
+_TAG_RE = _re.compile(r"(?:^|-\s*)([1-4])([SC])(\d)(NP|P)$")
+_TAG_LOOSE = _re.compile(r"(?:^|-\s*)([0-9][A-Za-z0-9]{3,4})$")
+TAG_TIERS = {1: "Juggernaut", 2: "Contender", 3: "Fringe", 4: "Rebuild"}
+
+
+def _parse_tag(name):
+    """'Gridiron Gang - 1S2NP' / '3C0P' → dict; None if untagged; {'bad': text} if it looks like a tag but isn't valid."""
+    n = (name or "").strip()
+    m = _TAG_RE.search(n)
+    if m:
+        return {"tag": "".join(m.groups()), "tier": int(m.group(1)), "tier_name": TAG_TIERS[int(m.group(1))],
+                "commish": m.group(2) == "C", "firsts": int(m.group(3)), "own": m.group(4) == "P"}
+    loose = _TAG_LOOSE.search(n)
+    if loose and ("-" in n or n == loose.group(1)):
+        return {"bad": loose.group(1)}
+    return None
+
+
+@router.post("/analysis/team-tags")
+async def get_team_tags(req: UserRequest):
+    """Grades each tagged league against its preseason tier: Exceeded / Met / Failed (so far while the season is on).
+    Juggernaut: final/title = exceeded, playoffs = met, missed = failed. Contender: bye or a playoff win = exceeded,
+    playoffs = met, missed = failed. Fringe: playoffs = exceeded, missed by 2 seeds or fewer = met, else failed.
+    Rebuild: playoffs = exceeded, otherwise met."""
+    if (req.username or "").strip().lower() != "mattsb":
+        raise HTTPException(status_code=404, detail="Not available")
+    cal = await get_playoff_calendar(req)
+    user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
+    rows = [r for g in cal["groups"] for r in g["leagues"]]
+    brackets = await asyncio.gather(*[get_bracket(r["league_id"], "winners") for r in rows])
+    groups = {"exceeded": [], "met": [], "failed": [], "untagged": []}
+    for r, wb in zip(rows, brackets):
+        t = _parse_tag(r["team"])
+        code = r["standing"]["code"]
+        seed, spots, byes = r["seed"], r["playoff_teams"], r["byes"]
+        made = code in ("ALIVE", "CHAMPION", "FINISHED", "ELIMINATED") or \
+               (r["phase"] in ("REGULAR SEASON", "FINAL WEEK") and seed <= spots)
+        me = r["roster_id"]
+        rounds = max((m.get("r") or 0) for m in wb) if wb else 0
+        final = next((m for m in wb or [] if m.get("r") == rounds and (m.get("p") in (None, 1))
+                      and me in (m.get("t1"), m.get("t2"))), None) if rounds else None
+        won_title = code == "CHAMPION" or bool(final and final.get("w") == me)
+        in_final = bool(final)
+        playoff_win = any(m.get("w") == me for m in wb or [] if m.get("p") in (None, 1))   # not placement games
+        got_bye = made and byes and seed <= byes
+        done = r["phase"] == "COMPLETE" or code in ("CHAMPION", "FINISHED")
+        so_far = not done
+        lost_final = bool(final and final.get("l") == me)
+        reality = ("🏆 Champion" if won_title else "Lost the final" if lost_final else "In the final" if in_final
+                   else r["standing"]["text"])
+        item = {"league_id": r["league_id"], "league": r["league"], "team": r["team"], "record": r["record"],
+                "seed": seed, "playoff_teams": spots, "byes": byes, "phase": r["phase"], "reality": reality,
+                "so_far": so_far, "order": r["order"]}
+        if t is None or "bad" in t:
+            item["bad_tag"] = (t or {}).get("bad")
+            groups["untagged"].append(item)
+            continue
+        item.update(t)
+        tier = t["tier"]
+        if tier == 1:
+            grade = "exceeded" if (won_title or in_final) else "met" if made else "failed"
+        elif tier == 2:
+            grade = "exceeded" if made and (got_bye or playoff_win or in_final or won_title) else "met" if made else "failed"
+        elif tier == 3:
+            grade = "exceeded" if made else "met" if seed <= spots + 2 else "failed"
+        else:
+            grade = "exceeded" if made else "met"
+        item["grade"] = grade
+        groups[grade].append(item)
+    for k in groups:
+        groups[k].sort(key=lambda x: (x.get("tier", 9), x["seed"], x["order"]))
+    tagged = [x for k in ("exceeded", "met", "failed") for x in groups[k]]
+    by_tier = {}
+    for x in tagged:
+        b = by_tier.setdefault(x["tier"], {"tier": x["tier"], "name": TAG_TIERS[x["tier"]], "exceeded": 0, "met": 0, "failed": 0})
+        b[x["grade"]] += 1
+    return {"season": season, "groups": groups, "by_tier": [by_tier[k] for k in sorted(by_tier)],
+            "summary": {k: len(v) for k, v in groups.items()},
+            "season_over": all(not x["so_far"] for x in tagged) if tagged else False,
+            "note": "Grades are 'so far' until each league's season ends. Juggernaut: final = exceeded, playoffs = met. "
+                    "Contender: bye or a playoff win = exceeded, playoffs = met. Fringe: playoffs = exceeded, within 2 seeds "
+                    "of a spot = met. Rebuild: playoffs = exceeded, otherwise met. Seeds use wins then points for."}

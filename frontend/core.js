@@ -433,7 +433,9 @@ function FeatureScreen({ f, week, entry, input, setInput, onRun, onBack, isFav, 
 
 // ── TAB ROOT (grouped list) ───────────────────────────────────────────────────
 function TabRoot({ tab, me, username, week, onWeek, onSettings, onOpen, badgeFor, favorites }) {
-  const favFeatures = tab.id === 'today' ? favorites.map(id => FF.feature(id)).filter(Boolean) : [];
+  // features can be limited to certain usernames (onlyFor: name => bool); hidden ones don't show anywhere
+  const shown = f => !f.onlyFor || f.onlyFor((username || '').trim().toLowerCase());
+  const favFeatures = tab.id === 'today' ? favorites.map(id => FF.feature(id)).filter(f => f && shown(f)) : [];
   return e('div', null,
     e('div', { className: 'big-header' },
       e('div', { className: 'big-title' }, tab.label),
@@ -445,7 +447,7 @@ function TabRoot({ tab, me, username, week, onWeek, onSettings, onOpen, badgeFor
     favFeatures.length > 0 && e('div', null,
       e('div', { className: 'group-label' }, '★ Favorites'),
       e('div', { className: 'group' }, favFeatures.map(f => e(FeatureRow, { key: f.id, f, badge: badgeFor(f), onOpen })))),
-    tab.groups.map(g => e('div', { key: g.label },
+    tab.groups.map(g => ({ ...g, features: g.features.filter(shown) })).filter(g => g.features.length).map(g => e('div', { key: g.label },
       e('div', { className: 'group-label' }, g.label),
       e('div', { className: 'group' }, g.features.map(f => e(FeatureRow, { key: f.id, f, badge: badgeFor(f), onOpen }))))),
     e('div', { className: 'version' }, `Fantasy Manager ${APP_VERSION}`));

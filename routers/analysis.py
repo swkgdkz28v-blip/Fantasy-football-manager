@@ -6323,9 +6323,34 @@ async def get_playoff_tracker(req: UserRequest):
     by_id = {lg["league_id"]: lg for lg in leagues}
     rows = [r for g in cal["groups"] for r in g["leagues"]]
     extra = await asyncio.gather(*[asyncio.gather(get_rosters(r["league_id"]), get_league_users(r["league_id"]),
-                                                  get_bracket(r["league_id"], "winners")) for r in rows])
+                                                  get_bracket(r["league_id"], "winners"),
+                                                  get_matchups(r["league_id"], current_week)) for r in rows])
+    # this week's scores: actual points so far + live projection for what's left (same rules as Week Record)
+    proj_array, stats_array, nfl_sched, clock = await asyncio.gather(
+        get_projections(season, current_week), get_stats(season, current_week), get_schedule(season, current_week), get_game_clock())
+    stats_map = build_stats_map(stats_array)
+    state_fn, clock = _game_state_fn(current_week, False, nfl_sched, clock, stats_map, players_db)
+
+    def this_week(lg, me, matchups, tname):
+        mm = next((m for m in matchups or [] if m.get("roster_id") == me), None)
+        if not mm or mm.get("matchup_id") is None:
+            return None
+        om = next((m for m in matchups if m.get("matchup_id") == mm["matchup_id"] and m.get("roster_id") != me), None)
+        if not om:
+            return None
+        pm = build_proj_map(proj_array, lg.get("scoring_settings") or {})
+        me_e, me_a, me_l, me_p = _expected_points(mm.get("starters"), mm.get("players_points") or {}, pm, state_fn, players_db, stats_map, clock)
+        op_e, op_a, op_l, op_p = _expected_points(om.get("starters"), om.get("players_points") or {}, pm, state_fn, players_db, stats_map, clock)
+        done = not (me_l or me_p or op_l or op_p)
+        status = "final" if done else "live" if (me_a or op_a or me_l or op_l) else "proj"
+        if done:
+            me_e, op_e = round(float(mm.get("custom_points") or mm.get("points") or me_a), 2), round(float(om.get("custom_points") or om.get("points") or op_a), 2)
+        return {"opp": tname.get(om.get("roster_id"), "Opponent"), "my": me_e, "opp_pts": op_e, "my_now": me_a, "opp_now": op_a,
+                "status": status, "result": "W" if me_e > op_e else "L" if me_e < op_e else "T", "margin": round(abs(me_e - op_e), 1),
+                "my_left": me_l + me_p, "opp_left": op_l + op_p}
+
     G = {"game": [], "fight": [], "bye": [], "clinched": [], "out": []}
-    for r, (rosters, league_users, wb) in zip(rows, extra):
+    for r, (rosters, league_users, wb, matchups) in zip(rows, extra):
         lg = by_id.get(r["league_id"]) or {}
         st = lg.get("settings") or {}
         code = r["standing"]["code"]
@@ -6335,6 +6360,11 @@ async def get_playoff_tracker(req: UserRequest):
                                   "playoff_start", "playoff_start_date", "regular_season_end", "championship_week",
                                   "weeks_to_playoffs", "phase")}
         item["status"] = r["standing"]["text"]
+        if code not in ("ELIMINATED", "FINISHED", "CHAMPION", "MISSED", "CONSOLATION"):
+            try:
+                item["week_game"] = this_week(lg, me, matchups, tname)
+            except Exception:
+                item["week_game"] = None
         if r["phase"] in ("REGULAR SEASON", "FINAL WEEK"):
             wins = {x["roster_id"]: (x.get("settings") or {}).get("wins", 0) + 0.5 * (x.get("settings") or {}).get("ties", 0) for x in rosters}
             left = max((r["regular_season_end"] - current_week + 1) * (2 if st.get("league_average_match") else 1), 0)
@@ -6382,6 +6412,7 @@ async def get_playoff_tracker(req: UserRequest):
                 nxt = cur_round + 1
                 wk = r["playoff_start"] + (nxt - 1) * (2 if rtype == 2 else 1)
                 item["line"] = f"On a bye this week — plays round {nxt} (Week {wk})"
+                item["week_game"] = None                    # no game on a playoff bye
                 item["urgency"] = -1                        # byes in progress sit at the top of Bye watch
                 G["bye"].append(item)
         elif code in ("CHAMPION", "FINISHED", "ELIMINATED"):

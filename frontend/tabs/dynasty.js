@@ -862,6 +862,18 @@ function PlayoffTrackerView({ data }) {
   const CL = { clinched: ['✅ CLINCHED', 'var(--accent)'], eliminated: ['❌ OUT', 'var(--accent2)'], magic: ['🔢 MAGIC', 'var(--accent4)'], elim: ['⏳ ELIM', 'var(--accent3)'] };
   const chip = (c, prefix) => { if (!c || !CL[c.code] || c.code === 'clinched' || c.code === 'eliminated') return null; const [t, col] = CL[c.code];
     return e('span', { style: { fontSize: 10, fontWeight: 800, color: col, border: `1px solid ${col}`, borderRadius: 6, padding: '1px 6px', whiteSpace: 'nowrap', flexShrink: 0 } }, `${prefix || ''}${t} ${c.number}`); };
+  // this week's game: projected final (or final score), with the live score while it's being played
+  const gameLine = (g, dim) => { if (!g || dim) return null;
+    const c = g.result === 'W' ? 'var(--accent)' : g.result === 'L' ? 'var(--accent2)' : 'var(--text2)';
+    const tag = g.status === 'final' ? 'FINAL' : g.status === 'live' ? 'LIVE' : 'PROJ';
+    const word = g.status === 'final' ? g.result : `Proj ${g.result}`;
+    return e('div', { style: { marginTop: 4, paddingTop: 4, borderTop: '1px dashed var(--border)', fontSize: 11 } },
+      e('div', { style: { display: 'flex', gap: 6, alignItems: 'baseline', minWidth: 0 } },
+        e('span', { style: { fontSize: 9, fontWeight: 800, color: g.status === 'live' ? 'var(--accent4)' : 'var(--text3)', flexShrink: 0 } }, `WK ${data.current_week} ${tag}`),
+        e('span', { style: { fontWeight: 800, color: c, whiteSpace: 'nowrap', flexShrink: 0 } }, `${word} ${g.my.toFixed(1)}–${g.opp_pts.toFixed(1)}`),
+        e('span', { style: { color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } }, `vs ${g.opp}`)),
+      g.status === 'live' && e('div', { style: { fontSize: 10, color: 'var(--text3)' } },
+        `Now ${g.my_now.toFixed(1)}–${g.opp_now.toFixed(1)} · you: ${g.my_left} left · them: ${g.opp_left} left${g.margin < 5 ? ' · 🔥 close' : ''}`)); };
   const row = (x, color, extraChip, dim) => e('div', { key: x.league_id, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px',
       background: 'var(--surface)', border: '1px solid var(--border)', borderLeft: `4px solid ${color}`, borderRadius: 10, marginBottom: 6, opacity: dim ? 0.85 : 1 } },
     e('div', { style: { minWidth: 38, textAlign: 'center' } },
@@ -873,7 +885,8 @@ function PlayoffTrackerView({ data }) {
         e(NoteIcon, { league: x.league }), extraChip),
       e('div', { style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
         `${x.team} · ${x.record} · ${x.playoff_teams} make it${x.byes ? ` · ${x.byes} bye${x.byes === 1 ? '' : 's'}` : ''}`),
-      e('div', { style: { fontSize: 12, fontWeight: 700, color, marginTop: 2 } }, x.line)));
+      e('div', { style: { fontSize: 12, fontWeight: 700, color, marginTop: 2 } }, x.line),
+      gameLine(x.week_game, dim)));
   const sec = (t, n, color, sub) => e('div', { style: { margin: '14px 0 6px' } },
     e('div', { style: { fontSize: 12, fontWeight: 800, color, letterSpacing: 0.5, textTransform: 'uppercase' } }, `${t} (${n})`),
     sub && e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, sub));

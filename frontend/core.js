@@ -235,6 +235,40 @@ function WeekSheet({ week, currentWeek, onPick, onClose }) {
     e('div', { className: 'sheet-note' }, `Blue outline = this week (${currentWeek}). Every feature uses the week you pick here.`));
 }
 
+// ── LEAGUE ACTIONS: open the league in Sleeper + a "done" check (saved on this device) ──
+const sleeperUrl = id => `https://sleeper.com/leagues/${id}/team`;
+// done marks are per screen and per week (or per day when a screen has no week), so they reset on their own
+function useDone(screen, week) {
+  const key = `done.${(store.get('username', '') || 'me').toLowerCase()}.${screen}.${week || new Date().toISOString().slice(0, 10)}`;
+  const [set, setSet] = useState(() => new Set(store.get(key, [])));
+  const [hide, setHide] = useState(() => !!store.get(`${key}.hide`, false));
+  useEffect(() => { setSet(new Set(store.get(key, []))); setHide(!!store.get(`${key}.hide`, false)); }, [key]);
+  const toggle = id => { const n = new Set(set); n.has(id) ? n.delete(id) : n.add(id); setSet(n); store.set(key, [...n]); };
+  return { isDone: id => set.has(id), toggle, hide, setHide: v => { setHide(v); store.set(`${key}.hide`, v); },
+           countIn: ids => ids.filter(id => set.has(id)).length, clear: () => { setSet(new Set()); store.set(key, []); } };
+}
+function LeagueActions({ leagueId, done, onToggle }) {
+  return e('div', { style: { display: 'flex', gap: 8, marginTop: 8, marginBottom: 8, paddingTop: 8, borderTop: '1px solid var(--border)' } },
+    e('button', { onClick: onToggle, style: { flex: 1, padding: '8px 6px', fontSize: 13, fontWeight: 800, borderRadius: 8, cursor: 'pointer',
+      border: `1px solid ${done ? 'var(--accent)' : 'var(--border)'}`, background: done ? 'rgba(0,229,160,0.12)' : 'transparent', color: done ? 'var(--accent)' : 'var(--text2)' } },
+      done ? '✓ Done' : '○ Mark done'),
+    leagueId && e('a', { href: sleeperUrl(leagueId), target: '_blank', rel: 'noopener',
+      style: { flex: 1, textAlign: 'center', padding: '8px 6px', fontSize: 13, fontWeight: 800, borderRadius: 8, textDecoration: 'none',
+               border: '1px solid var(--accent4)', color: 'var(--accent4)' } }, 'Open in Sleeper ↗'));
+}
+// "x of y done" + hide toggle for the top of a list
+function DoneBar({ D, ids }) {
+  const n = D.countIn(ids);
+  if (!ids.length) return null;
+  return e('div', { style: { display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 10px' } },
+    e('div', { style: { flex: 1, fontSize: 12, fontWeight: 700, color: n === ids.length ? 'var(--accent)' : 'var(--text2)' } },
+      n === ids.length ? `✓ All ${ids.length} done` : `${n} of ${ids.length} done`),
+    e('button', { onClick: () => D.setHide(!D.hide), style: { padding: '6px 10px', fontSize: 12, fontWeight: 700, borderRadius: 8,
+      border: `1px solid ${D.hide ? 'var(--accent)' : 'var(--border)'}`, background: D.hide ? 'var(--surface2)' : 'transparent', color: D.hide ? 'var(--text)' : 'var(--text3)' } },
+      D.hide ? 'Show done' : 'Hide done'),
+    n > 0 && e('button', { onClick: D.clear, style: { padding: '6px 10px', fontSize: 12, borderRadius: 8, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text3)' } }, 'Reset'));
+}
+
 // ── WEATHER PENALTIES (the user's own values; saved on this device) ──────────
 // Fractions: 0.25 = −25%. Weather Watch and Weather Impact send these to the server with each run.
 const WX_DEFAULTS = { bad: { QB: 0.25, WR: 0.10, TE: 0.10, K: 0.10 }, moderate: { QB: 0.125, WR: 0.05, TE: 0.05, K: 0.05 } };

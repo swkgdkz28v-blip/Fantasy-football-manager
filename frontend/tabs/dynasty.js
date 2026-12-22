@@ -893,21 +893,45 @@ function PlayoffTrackerView({ data }) {
   const fold = (t, color, items, render) => items.length > 0 && e('details', { className: 'card', style: { borderLeft: `3px solid ${color}`, padding: '10px 12px' } },
     e('summary', { style: { cursor: 'pointer', fontSize: 13, fontWeight: 800, color } }, `${t} (${items.length})`),
     e('div', { style: { marginTop: 8 } }, items.map(render)));
-  return e('div', null,
-    e('div', { className: 'stat-row' },
-      e(StatTile, { value: sm.game ?? 0, label: 'Playoff Games', color: 'var(--accent)' }),
-      e(StatTile, { value: sm.fight ?? 0, label: 'Fighting for a Spot', color: 'var(--accent3)' }),
-      e(StatTile, { value: sm.bye ?? 0, label: 'Bye Watch', color: 'var(--accent4)' }),
-      e(StatTile, { value: sm.clinched ?? 0, label: 'Clinched', color: 'var(--text2)' })),
+  // once playoffs start: Playoffs and Consolation, each Active games · Byes · Season over
+  const B = data.brackets || {}, P = { game: [], bye: [], over: [], ...(B.playoffs || {}) }, C = { game: [], bye: [], over: [], ...(B.consolation || {}) };
+  const inBrackets = P.game.length + P.bye.length + P.over.length + C.game.length + C.bye.length + C.over.length > 0;
+  const regular = G.game.length + G.fight.length + G.bye.length + G.clinched.length + G.out.length > 0;
+  const head = (t, color, sub) => e('div', { style: { margin: '18px 0 2px', paddingBottom: 4, borderBottom: `2px solid ${color}` } },
+    e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.4rem', letterSpacing: 1, color } }, t),
+    sub && e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, sub));
+  const bracket = (title, color, X, label) => (X.game.length + X.bye.length + X.over.length > 0) && e('div', null,
+    head(title, color, `${X.game.length} playing · ${X.bye.length} on a bye · ${X.over.length} done`),
+    X.game.length > 0 && sec('🏈 Active games', X.game.length, color, 'By seed'),
+    X.game.map(x => row(x, color)),
+    X.bye.length > 0 && sec('🎟️ Byes', X.bye.length, 'var(--accent4)'),
+    X.bye.map(x => row(x, 'var(--accent4)')),
+    !X.game.length && !X.bye.length && e('div', { style: { fontSize: 12, color: 'var(--text3)', margin: '8px 0' } }, `No ${label} games left.`),
+    fold('🏁 Season over', 'var(--text3)', X.over, x => row(x, x.line?.startsWith('🏆') ? 'var(--accent3)' : 'var(--text3)', null, true)));
+  const regularBlock = () => e('div', null,
     G.game.length > 0 && sec('🏈 Playoff game this week', G.game.length, 'var(--accent)', 'By seed'),
     G.game.map(x => row(x, 'var(--accent)')),
     G.fight.length > 0 && sec('🔥 Fighting for a spot', G.fight.length, 'var(--accent3)', 'Most urgent first — smallest magic / elimination number'),
     G.fight.map(x => row(x, x.clinch?.code === 'magic' ? 'var(--accent4)' : 'var(--accent3)', chip(x.clinch))),
     G.bye.length > 0 && sec('🎟️ Bye watch', G.bye.length, 'var(--accent4)', 'On a playoff bye now, then the closest bye races'),
     G.bye.map(x => row(x, 'var(--accent4)', chip(x.bye, 'BYE '))),
-    !G.game.length && !G.fight.length && !G.bye.length && e(Alert, { type: 'info' }, e('p', null, 'Nothing to watch right now — every league is settled.')),
+    !inBrackets && !G.game.length && !G.fight.length && !G.bye.length && e(Alert, { type: 'info' }, e('p', null, 'Nothing to watch right now — every league is settled.')),
     fold('✅ Clinched', 'var(--accent)', G.clinched, x => row(x, 'var(--accent)')),
-    fold('⛔ Eliminated', 'var(--accent2)', G.out, x => row(x, x.line?.startsWith('🏆') ? 'var(--accent3)' : 'var(--accent2)', null, true)),
+    fold('⛔ Eliminated', 'var(--accent2)', G.out, x => row(x, x.line?.startsWith('🏆') ? 'var(--accent3)' : 'var(--accent2)', null, true)));
+  return e('div', null,
+    inBrackets ? e('div', { className: 'stat-row' },
+      e(StatTile, { value: P.game.length, label: 'Playoff Games', color: 'var(--accent)' }),
+      e(StatTile, { value: P.bye.length, label: 'Playoff Byes', color: 'var(--accent4)' }),
+      e(StatTile, { value: C.game.length + C.bye.length, label: 'Consolation Alive', color: 'var(--accent3)' }),
+      e(StatTile, { value: P.over.length + C.over.length, label: 'Season Over', color: 'var(--text3)' }))
+    : e('div', { className: 'stat-row' },
+      e(StatTile, { value: sm.game ?? 0, label: 'Playoff Games', color: 'var(--accent)' }),
+      e(StatTile, { value: sm.fight ?? 0, label: 'Fighting for a Spot', color: 'var(--accent3)' }),
+      e(StatTile, { value: sm.bye ?? 0, label: 'Bye Watch', color: 'var(--accent4)' }),
+      e(StatTile, { value: sm.clinched ?? 0, label: 'Clinched', color: 'var(--text2)' })),
+    bracket('🏆 Playoffs', 'var(--accent)', P, 'playoff'),
+    bracket('🥉 Consolation', 'var(--accent3)', C, 'consolation'),
+    regular && (inBrackets ? e('div', null, head('📅 Regular season', 'var(--text2)', 'Leagues whose playoffs haven’t started'), regularBlock()) : regularBlock()),
     data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note));
 }
 

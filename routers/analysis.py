@@ -6508,14 +6508,19 @@ def _bracket_game(wb, rnd, me):
     def slot_is_me(team, frm):
         if team is not None:
             return team == me
-        src = by_m.get((frm or {}).get("w"))
+        frm = frm or {}
+        if frm.get("l") is not None:                      # loser of game m (placement games) — only once it's decided
+            src = by_m.get(frm.get("l"))
+            return bool(src and src.get("l") == me)
+        src = by_m.get(frm.get("w"))
         return bool(src and me in (src.get("t1"), src.get("t2")) and src.get("w") in (None, me))
 
     def slot_team(team, frm):
         if team is not None:
             return team
-        src = by_m.get((frm or {}).get("w"))
-        return src.get("w") if src else None
+        frm = frm or {}
+        src = by_m.get(frm.get("l") if frm.get("l") is not None else frm.get("w"))
+        return (src.get("l") if frm.get("l") is not None else src.get("w")) if src else None
 
     for g in wb or []:
         if g.get("r") != rnd:
@@ -6525,6 +6530,26 @@ def _bracket_game(wb, rnd, me):
         if slot_is_me(g.get("t2"), g.get("t2_from")):
             return g, slot_team(g.get("t1"), g.get("t1_from"))
     return None, None
+
+
+def _bracket_where(bk, me, rnd):
+    """Where I am in a bracket in round `rnd`: ('game', game, opp) · ('bye', next_round, None) · ('over', None, None)."""
+    if not bk:
+        return ("over", None, None)
+    game, opp = _bracket_game(bk, rnd, me)
+    if game:
+        return ("game", game, opp)
+    mine = [g for g in bk if me in (g.get("t1"), g.get("t2"))]
+    if mine and min(g.get("r") or 0 for g in mine) > rnd:      # bye into a later round
+        return ("bye", min(g.get("r") or 0 for g in mine), None)
+    for r2 in sorted({g.get("r") or 0 for g in bk if (g.get("r") or 0) > rnd}):
+        if _bracket_game(bk, r2, me)[0]:
+            return ("bye", r2, None)
+    return ("over", None, None)
+
+
+def _ordinal(n):
+    return f"{n}{'st' if n % 10 == 1 and n % 100 != 11 else 'nd' if n % 10 == 2 and n % 100 != 12 else 'rd' if n % 10 == 3 and n % 100 != 13 else 'th'}"
 
 
 @router.post("/analysis/playoff-tracker")
@@ -6539,7 +6564,8 @@ async def get_playoff_tracker(req: UserRequest):
     rows = [r for g in cal["groups"] for r in g["leagues"]]
     extra = await asyncio.gather(*[asyncio.gather(get_rosters(r["league_id"]), get_league_users(r["league_id"]),
                                                   get_bracket(r["league_id"], "winners"),
-                                                  get_matchups(r["league_id"], current_week)) for r in rows])
+                                                  get_matchups(r["league_id"], current_week),
+                                                  get_bracket(r["league_id"], "losers")) for r in rows])
     # this week's scores: actual points so far + live projection for what's left (same rules as Week Record)
     proj_array, stats_array, nfl_sched, clock = await asyncio.gather(
         get_projections(season, current_week), get_stats(season, current_week), get_schedule(season, current_week), get_game_clock())
@@ -6565,7 +6591,9 @@ async def get_playoff_tracker(req: UserRequest):
                 "my_left": me_l + me_p, "opp_left": op_l + op_p}
 
     G = {"game": [], "fight": [], "bye": [], "clinched": [], "out": []}
-    for r, (rosters, league_users, wb, matchups) in zip(rows, extra):
+    # once a league's playoffs start it moves here: playoffs / consolation, each split game · bye · over
+    B = {b: {"game": [], "bye": [], "over": []} for b in ("playoffs", "consolation")}
+    for r, (rosters, league_users, wb, matchups, lb) in zip(rows, extra):
         lg = by_id.get(r["league_id"]) or {}
         st = lg.get("settings") or {}
         code = r["standing"]["code"]
@@ -6575,6 +6603,47 @@ async def get_playoff_tracker(req: UserRequest):
                                   "playoff_start", "playoff_start_date", "regular_season_end", "championship_week",
                                   "weeks_to_playoffs", "phase")}
         item["status"] = r["standing"]["text"]
+        if r["phase"] in ("PLAYOFFS", "COMPLETE"):
+            rtype = int(st.get("playoff_round_type") or 0)
+            idx = max(current_week - r["playoff_start"], 0)
+            cur_round = idx // 2 + 1 if rtype == 2 else idx + 1
+            if r["phase"] == "COMPLETE":
+                cur_round = 99
+            in_winners = code in ("ALIVE", "CHAMPION", "FINISHED", "ELIMINATED")
+            bk = wb if in_winners else lb
+            rounds = max((m.get("r") or 0) for m in bk) if bk else 1
+            rnd = min(cur_round, rounds) if rtype == 1 else cur_round
+            where, g, opp = _bracket_where(bk, me, rnd) if (in_winners or code == "CONSOLATION") and cur_round != 99 else ("over", None, None)
+            sect = B["playoffs" if in_winners else "consolation"]
+            if where == "game":
+                try:
+                    item["week_game"] = this_week(lg, me, matchups, tname)
+                except Exception:
+                    item["week_game"] = None
+                opp_name = tname.get(opp) if opp else (item.get("week_game") or {}).get("opp") or "TBD"
+                if g.get("p") and g.get("p") != 1:
+                    what = f"{_ordinal(g['p'])}-place game"
+                elif in_winners:
+                    what = ROUND_NAMES.get(rounds - (g.get("r") or 1) + 1, f"Round {g.get('r')}") if g.get("p") != 1 else "Championship"
+                else:
+                    what = f"Consolation round {g.get('r')}"
+                item["line"] = f"{what} vs {opp_name}"
+                sect["game"].append(item)
+            elif where == "bye":
+                wk = r["playoff_start"] + (g - 1) * (2 if rtype == 2 else 1)
+                item["line"] = f"{'Bye' if in_winners else 'Consolation bye'} this week — plays round {g} (Week {wk})"
+                sect["bye"].append(item)
+            else:
+                if in_winners:
+                    item["line"] = "🏆 Champion" if code == "CHAMPION" else item["status"]
+                    item["kind"] = 0 if code == "CHAMPION" else 1 if code == "FINISHED" else 2
+                else:
+                    cs = _bracket_status(lb, me) if code == "CONSOLATION" else None
+                    item["line"] = ("Consolation over" + (f" · finished {_ordinal(cs['place'])} in consolation" if cs and cs.get("place") else "")) \
+                        if code == "CONSOLATION" else "Missed the playoffs"
+                    item["kind"] = 1 if code == "CONSOLATION" else 2
+                sect["over"].append(item)
+            continue
         if code not in ("ELIMINATED", "FINISHED", "CHAMPION", "MISSED", "CONSOLATION"):
             try:
                 item["week_game"] = this_week(lg, me, matchups, tname)
@@ -6643,8 +6712,17 @@ async def get_playoff_tracker(req: UserRequest):
     G["bye"].sort(key=lambda x: (x.get("urgency", 99), x["seed"], x["order"]))
     G["clinched"].sort(key=lambda x: (x["seed"], x["order"]))
     G["out"].sort(key=lambda x: (x.get("kind", 9), x["seed"], x["order"]))
-    return {"current_week": current_week, "season": season, "groups": G,
-            "summary": {k: len(v) for k, v in G.items()},
+    for sect in B.values():
+        sect["game"].sort(key=lambda x: (x["seed"], x["order"]))
+        sect["bye"].sort(key=lambda x: (x["seed"], x["order"]))
+        sect["over"].sort(key=lambda x: (x.get("kind", 9), x["seed"], x["order"]))
+    summary = {k: len(v) for k, v in G.items()}
+    for b, sect in B.items():
+        for k, v in sect.items():
+            summary[f"{b[0]}_{k}"] = len(v)
+    summary["game"] = summary["game"] + summary["p_game"]
+    return {"current_week": current_week, "season": season, "groups": G, "brackets": B,
+            "summary": summary,
             "note": "Fighting and Bye watch are sorted by urgency (smallest magic/elimination number first). Seeds use wins "
                     "then points for; clinch math goes by wins only and assumes you lose ties, so ✅/❌ are never early."}
 

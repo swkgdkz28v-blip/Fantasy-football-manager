@@ -239,39 +239,79 @@ function WeekSheet({ week, currentWeek, onPick, onClose }) {
 const sleeperUrl = id => `https://sleeper.com/leagues/${id}/team`;
 // Sleeper's app link (not documented by Sleeper; sleeper.com links open the website on iPhone, not the app)
 const sleeperAppUrl = id => `sleeper://leagues/${id}/team`;
-// done marks are per screen and per week (or per day when a screen has no week), so they reset on their own
-function useDone(screen, week) {
+// done/ignore marks are per screen and per week (or per day when a screen has no week), so they reset on their own.
+// Each mark saves what the screen was recommending when it was tapped (sigOf(row) → list of strings).
+// On a rerun, if the recommendation has anything new in it, the league reopens as "changed".
+// Items that went away (because you made the change) don't reopen it.
+//   Done    = I made the changes.   Ignore = I saw them and I'm not making them now.
+function useDone(screen, week, sigOf) {
   const key = `done.${(store.get('username', '') || 'me').toLowerCase()}.${screen}.${week || new Date().toISOString().slice(0, 10)}`;
-  const [set, setSet] = useState(() => new Set(store.get(key, [])));
-  const [hide, setHide] = useState(() => !!store.get(`${key}.hide`, false));
-  useEffect(() => { setSet(new Set(store.get(key, []))); setHide(!!store.get(`${key}.hide`, false)); }, [key]);
-  const toggle = id => { const n = new Set(set); n.has(id) ? n.delete(id) : n.add(id); setSet(n); store.set(key, [...n]); };
-  return { isDone: id => set.has(id), toggle, hide, setHide: v => { setHide(v); store.set(`${key}.hide`, v); },
-           countIn: ids => ids.filter(id => set.has(id)).length, clear: () => { setSet(new Set()); store.set(key, []); } };
+  // stored as { leagueId: { k: 'done'|'ignore', s: [items] } }; older saves were a list of ids or { id: [items] }
+  const norm = v => (v && !Array.isArray(v) && typeof v === 'object') ? v : { k: 'done', s: Array.isArray(v) ? v : null };
+  const load = () => { const v = store.get(key, {});
+    const o = Array.isArray(v) ? Object.fromEntries(v.map(id => [id, null])) : (v || {});
+    return Object.fromEntries(Object.entries(o).map(([id, x]) => [id, norm(x)])); };
+  const [marks, setMarks] = useState(load);
+  // filter: all | todo | done | ignore — remembered per screen (older "Hide done" = To do)
+  const loadView = () => store.get(`${key}.view`, store.get(`${key}.hide`, false) ? 'todo' : 'all');
+  const [view, setViewS] = useState(loadView);
+  useEffect(() => { setMarks(load()); setViewS(loadView()); }, [key]);
+  const save = m => { setMarks(m); store.set(key, m); };
+  const idOf = r => r.league_id || r.league;
+  const sig = r => { try { return [...new Set((sigOf ? sigOf(r) : []).map(String))].sort(); } catch (_) { return []; } };
+  // 'open' | 'done' | 'ignore' | 'changed'
+  const state = r => {
+    const m = marks[idOf(r)];
+    if (!m) return 'open';
+    if (m.s != null && sig(r).some(x => !m.s.includes(x))) return 'changed';
+    return m.k === 'ignore' ? 'ignore' : 'done';
+  };
+  const set = (r, k) => { const id = idOf(r); const m = { ...marks };
+    if (state(r) === k) delete m[id]; else m[id] = { k, s: sig(r) };   // tap again to undo; otherwise (re)mark with today's recommendation
+    save(m); };
+  return {
+    state, isDone: r => ['done', 'ignore'].includes(state(r)), changed: r => state(r) === 'changed',
+    toggle: r => set(r, 'done'), ignore: r => set(r, 'ignore'),
+    reopen: r => { const m = { ...marks }; delete m[idOf(r)]; save(m); },
+    view, setView: v => { setViewS(v); store.set(`${key}.view`, v); },
+    show: r => { const st = state(r); return view === 'all' || (view === 'todo' ? (st === 'open' || st === 'changed') : st === view); },
+    countIn: rows => rows.filter(r => state(r) === 'done').length,
+    countIgnored: rows => rows.filter(r => state(r) === 'ignore').length, clear: () => save({}),
+  };
 }
-function LeagueActions({ leagueId, done, onToggle }) {
-  return e('div', { style: { display: 'flex', gap: 8, marginTop: 8, marginBottom: 8, paddingTop: 8, borderTop: '1px solid var(--border)' } },
-    e('button', { onClick: onToggle, style: { flex: 1, padding: '8px 6px', fontSize: 13, fontWeight: 800, borderRadius: 8, cursor: 'pointer',
+// shown at the top of a card that was marked done/ignored but now has new recommendations
+const ChangedNote = () => e('div', { style: { fontSize: 12, fontWeight: 800, color: 'var(--accent3)', background: 'rgba(255,170,0,0.08)',
+  border: '1px solid var(--accent3)', borderRadius: 8, padding: '6px 10px', marginBottom: 8 } }, '⚠ New changes since you marked this');
+function LeagueActions({ leagueId, done, onToggle, onIgnore }) {
+  return e('div', { style: { display: 'flex', gap: 6, marginTop: 8, marginBottom: 8, paddingTop: 8, borderTop: '1px solid var(--border)' } },
+    e('button', { onClick: onToggle, style: { flex: 1, padding: '8px 4px', fontSize: 13, fontWeight: 800, borderRadius: 8, cursor: 'pointer',
       border: `1px solid ${done ? 'var(--accent)' : 'var(--border)'}`, background: done ? 'rgba(0,229,160,0.12)' : 'transparent', color: done ? 'var(--accent)' : 'var(--text2)' } },
-      done ? '✓ Done' : '○ Mark done'),
+      done ? '✓ Done' : '○ Done'),
+    onIgnore && e('button', { onClick: onIgnore, title: 'Seen it, not making these changes now', style: { flex: 1, padding: '8px 4px', fontSize: 13, fontWeight: 800, borderRadius: 8, cursor: 'pointer',
+      border: '1px solid var(--border)', background: 'transparent', color: 'var(--text3)' } }, '⊘ Ignore'),
     leagueId && e('a', { href: sleeperAppUrl(leagueId),
       style: { flex: 1, textAlign: 'center', padding: '8px 6px', fontSize: 13, fontWeight: 800, borderRadius: 8, textDecoration: 'none',
-               border: '1px solid var(--accent4)', color: 'var(--accent4)' } }, 'Open in Sleeper app'),
+               border: '1px solid var(--accent4)', color: 'var(--accent4)' } }, 'Sleeper app'),
     leagueId && e('a', { href: sleeperUrl(leagueId), target: '_blank', rel: 'noopener', title: 'Open on sleeper.com',
       style: { padding: '8px 10px', fontSize: 12, fontWeight: 700, borderRadius: 8, textDecoration: 'none',
                border: '1px solid var(--border)', color: 'var(--text2)' } }, 'Web ↗'));
 }
-// "x of y done" + hide toggle for the top of a list
-function DoneBar({ D, ids }) {
-  const n = D.countIn(ids);
-  if (!ids.length) return null;
-  return e('div', { style: { display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 10px' } },
-    e('div', { style: { flex: 1, fontSize: 12, fontWeight: 700, color: n === ids.length ? 'var(--accent)' : 'var(--text2)' } },
-      n === ids.length ? `✓ All ${ids.length} done` : `${n} of ${ids.length} done`),
-    e('button', { onClick: () => D.setHide(!D.hide), style: { padding: '6px 10px', fontSize: 12, fontWeight: 700, borderRadius: 8,
-      border: `1px solid ${D.hide ? 'var(--accent)' : 'var(--border)'}`, background: D.hide ? 'var(--surface2)' : 'transparent', color: D.hide ? 'var(--text)' : 'var(--text3)' } },
-      D.hide ? 'Show done' : 'Hide done'),
-    n > 0 && e('button', { onClick: D.clear, style: { padding: '6px 10px', fontSize: 12, borderRadius: 8, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text3)' } }, 'Reset'));
+// progress line + All / To do / Done / Ignored filter for the top of a list (rows = the screen's league rows)
+function DoneBar({ D, rows }) {
+  if (!rows.length) return null;
+  const n = D.countIn(rows), ig = D.countIgnored(rows), ch = rows.filter(D.changed).length, all = rows.length, todo = all - n - ig;
+  const chip = (v, label, count) => e('button', { key: v, onClick: () => D.setView(v), style: { flex: 1, padding: '6px 4px', fontSize: 12, fontWeight: 700, borderRadius: 8, whiteSpace: 'nowrap',
+    border: `1px solid ${D.view === v ? 'var(--accent)' : 'var(--border)'}`, background: D.view === v ? 'var(--surface2)' : 'transparent', color: D.view === v ? 'var(--text)' : 'var(--text3)' } },
+    `${label} ${count}`);
+  return e('div', { style: { margin: '0 0 10px' } },
+    e('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 } },
+      e('div', { style: { flex: 1, fontSize: 12, fontWeight: 700, color: todo === 0 ? 'var(--accent)' : 'var(--text2)' } },
+        todo === 0 ? `✓ All ${all} handled` : `${n} of ${all} done`,
+        ig > 0 && e('span', { style: { color: 'var(--text3)' } }, ` · ⊘ ${ig} ignored`),
+        ch > 0 && e('span', { style: { color: 'var(--accent3)' } }, ` · ⚠ ${ch} reopened`)),
+      (n + ig + ch > 0) && e('button', { onClick: D.clear, style: { padding: '4px 10px', fontSize: 12, borderRadius: 8, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text3)' } }, 'Reset')),
+    e('div', { style: { display: 'flex', gap: 6 } },
+      chip('all', 'All', all), chip('todo', 'To do', todo), chip('done', '✓ Done', n), chip('ignore', '⊘ Ignored', ig)));
 }
 
 // ── WEATHER PENALTIES (the user's own values; saved on this device) ──────────

@@ -255,6 +255,7 @@ function useDone(screen, week, sigOf) {
     const o = Array.isArray(v) ? Object.fromEntries(v.map(id => [id, null])) : (v || {});
     return Object.fromEntries(Object.entries(o).map(([id, x]) => [id, norm(x)])); };
   const [marks, setMarks] = useState(load);
+  const [open, setOpen] = useState(() => new Set());   // marked leagues you've tapped open again (not saved)
   // filter: all | todo | done | ignore — remembered per screen (older "Hide done" = To do)
   const loadView = () => store.get(`${key}.view`, store.get(`${key}.hide`, false) ? 'todo' : 'all');
   const [view, setViewS] = useState(loadView);
@@ -271,9 +272,13 @@ function useDone(screen, week, sigOf) {
   };
   const set = (r, k) => { const id = idOf(r); const m = { ...marks };
     if (state(r) === k) delete m[id]; else m[id] = { k, s: sig(r) };   // tap again to undo; otherwise (re)mark with today's recommendation
+    if (open.has(id)) { const n = new Set(open); n.delete(id); setOpen(n); }
     save(m); };
+  const flip = r => { const n = new Set(open); const id = idOf(r); n.has(id) ? n.delete(id) : n.add(id); setOpen(n); };
   return {
-    state, isDone: r => ['done', 'ignore'].includes(state(r)), changed: r => state(r) === 'changed',
+    state, expanded: r => open.has(idOf(r)), expand: flip,
+    collapsed: r => ['done', 'ignore'].includes(state(r)) && !open.has(idOf(r)),
+    isDone: r => ['done', 'ignore'].includes(state(r)), changed: r => state(r) === 'changed',
     toggle: r => set(r, 'done'), ignore: r => set(r, 'ignore'),
     reopen: r => { const m = { ...marks }; delete m[idOf(r)]; save(m); },
     view, setView: v => { setViewS(v); store.set(`${key}.view`, v); },
@@ -285,13 +290,16 @@ function useDone(screen, week, sigOf) {
 // shown at the top of a card that was marked done/ignored but now has new recommendations
 const ChangedNote = () => e('div', { style: { fontSize: 12, fontWeight: 800, color: 'var(--accent3)', background: 'rgba(255,170,0,0.08)',
   border: '1px solid var(--accent3)', borderRadius: 8, padding: '6px 10px', marginBottom: 8 } }, '⚠ New changes since you marked this');
-function LeagueActions({ leagueId, done, onToggle, onIgnore }) {
+function LeagueActions({ leagueId, D, r, done, onToggle, onIgnore }) {
+  const st = D && r ? D.state(r) : (done ? 'done' : 'open');
+  const isD = st === 'done', isI = st === 'ignore';
+  const tog = D && r ? () => D.toggle(r) : onToggle, ign = D && r ? () => D.ignore(r) : onIgnore;
   return e('div', { style: { display: 'flex', gap: 6, marginTop: 8, marginBottom: 8, paddingTop: 8, borderTop: '1px solid var(--border)' } },
-    e('button', { onClick: onToggle, style: { flex: 1, padding: '8px 4px', fontSize: 13, fontWeight: 800, borderRadius: 8, cursor: 'pointer',
-      border: `1px solid ${done ? 'var(--accent)' : 'var(--border)'}`, background: done ? 'rgba(0,229,160,0.12)' : 'transparent', color: done ? 'var(--accent)' : 'var(--text2)' } },
-      done ? '✓ Done' : '○ Done'),
-    onIgnore && e('button', { onClick: onIgnore, title: 'Seen it, not making these changes now', style: { flex: 1, padding: '8px 4px', fontSize: 13, fontWeight: 800, borderRadius: 8, cursor: 'pointer',
-      border: '1px solid var(--border)', background: 'transparent', color: 'var(--text3)' } }, '⊘ Ignore'),
+    e('button', { onClick: tog, style: { flex: 1, padding: '8px 4px', fontSize: 13, fontWeight: 800, borderRadius: 8, cursor: 'pointer',
+      border: `1px solid ${isD ? 'var(--accent)' : 'var(--border)'}`, background: isD ? 'rgba(0,229,160,0.12)' : 'transparent', color: isD ? 'var(--accent)' : 'var(--text2)' } },
+      isD ? '✓ Done' : '○ Done'),
+    ign && e('button', { onClick: ign, title: 'Seen it, not making these changes now', style: { flex: 1, padding: '8px 4px', fontSize: 13, fontWeight: 800, borderRadius: 8, cursor: 'pointer',
+      border: `1px solid ${isI ? 'var(--text2)' : 'var(--border)'}`, background: isI ? 'var(--surface2)' : 'transparent', color: isI ? 'var(--text)' : 'var(--text3)' } }, isI ? '⊘ Ignored' : '⊘ Ignore'),
     leagueId && e('a', { href: sleeperAppUrl(leagueId), onClick: () => store.set('sleeper.lastLeague', leagueId),
       style: { flex: 1, textAlign: 'center', padding: '8px 6px', fontSize: 13, fontWeight: 800, borderRadius: 8, textDecoration: 'none',
                border: '1px solid var(--accent4)', color: 'var(--accent4)' } }, 'Sleeper app'),

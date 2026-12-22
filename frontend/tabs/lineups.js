@@ -1,14 +1,19 @@
 /* Fantasy Manager — tabs/lineups.js
    The Lineups tab: its result screens and the list that opens them. Needs core.js loaded first. */
 
-// a finished (or ignored) league collapses to one line (tap the label again to reopen it)
+// a finished (or ignored) league collapses to one line; tap it to open the full card again (the mark stays)
 const doneCard = (r, idx, total, D) => { const ig = D.state(r) === 'ignore';
-  return e('div', { key: r.league, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', marginBottom: 6,
+  return e('div', { key: r.league, onClick: () => D.expand(r), role: 'button', style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', marginBottom: 6, cursor: 'pointer',
     background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, opacity: 0.6 } },
   idx != null && e('span', { style: { fontFamily: 'Bebas Neue', fontSize: '1.2rem', color: ig ? 'var(--text3)' : 'var(--accent)', minWidth: 28, textAlign: 'center' } }, idx + 1),
   e('span', { style: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, textDecoration: ig ? 'none' : 'line-through', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.league),
-  e('button', { onClick: () => D.reopen(r), style: { fontSize: 12, fontWeight: 800, color: ig ? 'var(--text3)' : 'var(--accent)', background: 'transparent',
-    border: `1px solid ${ig ? 'var(--border)' : 'var(--accent)'}`, borderRadius: 8, padding: '4px 10px' } }, ig ? '⊘ Ignored' : '✓ Done')); };
+  e('span', { style: { fontSize: 12, fontWeight: 800, color: ig ? 'var(--text3)' : 'var(--accent)', border: `1px solid ${ig ? 'var(--border)' : 'var(--accent)'}`, borderRadius: 8, padding: '4px 10px', whiteSpace: 'nowrap' } },
+    ig ? '⊘ Ignored' : '✓ Done'),
+  e('span', { style: { fontSize: 14, color: 'var(--text3)' } }, '▾')); };
+// shown at the top of a marked card you've opened again
+const collapseBar = (r, D) => D.expanded(r) && D.isDone(r) && e('div', { onClick: () => D.expand(r), role: 'button',
+  style: { fontSize: 12, fontWeight: 700, color: 'var(--text3)', textAlign: 'right', marginBottom: 6, cursor: 'pointer' } },
+  `${D.state(r) === 'ignore' ? '⊘ Ignored' : '✓ Done'} · collapse ▴`);
 
 function OptimalLineupView({ data }) {
   const D = useDone('optimal', data?.week, r => (r.moves || []).map(m => `${m.type}:${m.player?.id}`));
@@ -22,9 +27,10 @@ function OptimalLineupView({ data }) {
       e(StatTile, { value: data.summary?.have_fa_upgrades ?? 0, label: 'FA Upgrades', color: 'var(--accent4)' })
     ),
     e(DoneBar, { D, rows: data.results || [] }),
-    data.results?.map((r, idx) => !D.show(r) ? null : D.isDone(r)
+    data.results?.map((r, idx) => !D.show(r) ? null : D.collapsed(r)
       ? doneCard(r, idx, data.results.length, D)
       : e(Card, { key: r.league, borderColor: D.changed(r) ? 'var(--accent3)' : r.lineup_only ? 'var(--accent4)' : undefined },
+      collapseBar(r, D),
       D.changed(r) && e(ChangedNote),
       e('div', { className: 'card-header' },
         e('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 } },
@@ -43,7 +49,7 @@ function OptimalLineupView({ data }) {
       ),
       r.lineup_only && e('div', { style: { fontSize: 11, color: 'var(--text3)', marginBottom: 8 } }, 'Roster lineup is already optimal — free agents below would improve it.'),
       e(MovesList, { moves: r.moves, ptsKey: 'pts' }),
-      e(LeagueActions, { leagueId: r.league_id, done: false, onToggle: () => D.toggle(r), onIgnore: () => D.ignore(r) }),
+      e(LeagueActions, { leagueId: r.league_id, D, r }),
       r.fa_upgrades?.length > 0 && e('div', { style: { marginBottom: 12 } },
         e('div', { style: { fontSize: 10, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--accent4)', marginBottom: 6 } }, r.taxi_upgrades > 0 ? '🚕 Taxi / 🆓 Free Agent Upgrades' : '🆓 Free Agent Upgrades'),
         r.fa_upgrades.map((u, i) => e('div', { key: i, style: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', background: 'rgba(92,158,255,0.06)', border: '1px solid rgba(92,158,255,0.3)', borderRadius: 8, marginBottom: 4 } },
@@ -292,7 +298,8 @@ function AlertsView({ data, type }) {
   if (!data || !data.results?.length) return e(Alert, { type: 'success', title: '✅ All Clear' }, e('p', null, 'No issues found across your leagues.'));
   return e('div', null,
     e(DoneBar, { D, rows: data.results || [] }),
-    data.results.map(r => !D.show(r) ? null : D.isDone(r) ? doneCard(r, null, 0, D) : e(Card, { key: r.league, borderColor: D.changed(r) ? 'var(--accent3)' : 'var(--accent2)' },
+    data.results.map(r => !D.show(r) ? null : D.collapsed(r) ? doneCard(r, null, 0, D) : e(Card, { key: r.league, borderColor: D.changed(r) ? 'var(--accent3)' : 'var(--accent2)' },
+      collapseBar(r, D),
       D.changed(r) && e(ChangedNote),
       e('div', { className: 'card-header' },
         e('div', null, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
@@ -307,7 +314,7 @@ function AlertsView({ data, type }) {
           e(Tag, { color: 'red' }, (p.status || '').toUpperCase())
         )
       ),
-      e(LeagueActions, { leagueId: r.league_id, done: false, onToggle: () => D.toggle(r), onIgnore: () => D.ignore(r) })
+      e(LeagueActions, { leagueId: r.league_id, D, r })
     ))
   );
 }
@@ -329,7 +336,8 @@ function SuperflexView({ data }) {
       e(StatTile, { value: sm.superflex_leagues ?? 0, label: 'SF Leagues', color: 'var(--text)' })),
     !data.results?.length && e(Alert, { type: 'success', title: '✅ All Clear' }, e('p', null, 'Every Superflex slot has a QB in it.')),
     e(DoneBar, { D, rows: data.results || [] }),
-    data.results?.map(r => !D.show(r) ? null : D.isDone(r) ? doneCard(r, null, 0, D) : e(Card, { key: r.league, borderColor: r.fix ? 'var(--accent2)' : 'var(--accent3)' },
+    data.results?.map(r => !D.show(r) ? null : D.collapsed(r) ? doneCard(r, null, 0, D) : e(Card, { key: r.league, borderColor: r.fix ? 'var(--accent2)' : 'var(--accent3)' },
+      collapseBar(r, D),
       D.changed(r) && e(ChangedNote),
       e('div', { className: 'card-header' },
         e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
@@ -345,7 +353,7 @@ function SuperflexView({ data }) {
       qbLine('Best bench QB', r.bench_qbs?.[0]),
       !r.bench_qbs?.length && e('div', { style: { fontSize: 11, color: 'var(--text3)', marginTop: 2 } }, 'No QB on your bench'),
       r.fa_qbs?.length > 0 && qbLine('Top FA QB', r.fa_qbs[0]),
-      e(LeagueActions, { leagueId: r.league_id, done: false, onToggle: () => D.toggle(r), onIgnore: () => D.ignore(r) }))),
+      e(LeagueActions, { leagueId: r.league_id, D, r }))),
     data.clean?.length > 0 && e('details', { className: 'card', style: { borderLeft: '3px solid var(--accent)' } },
       e('summary', { style: { cursor: 'pointer', fontSize: 13, fontWeight: 700, color: 'var(--accent)' } }, `✅ QB in every SF slot (${data.clean.length} league${data.clean.length === 1 ? '' : 's'})`),
       data.clean.map(c => e('div', { key: c.league, style: { fontSize: 12, padding: '6px 0', borderBottom: '1px solid var(--border)', color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, c.league))),
@@ -407,7 +415,8 @@ function WeatherWatchView({ data }) {
           `${ko(g.kickoff)}${g.venue ? ` · ${g.venue}` : ''} · ${g.temp}°F · wind ${g.wind} mph${g.gust ? ` (gusts ${g.gust})` : ''}${g.snow_in ? ` · snow ${g.snow_in}"` : ''}${g.rain_in ? ` · rain ${g.rain_in}"` : ''}${g.model ? ` · model: ${g.model}` : ''}${g.conditions ? ` · ESPN: ${g.conditions}` : ''}`))))),
     // leagues to update, numbered like Optimal Lineup
     e(DoneBar, { D, rows: upd }),
-    upd.map((r, idx) => !D.show(r) ? null : D.isDone(r) ? doneCard(r, idx, upd.length, D) : e(Card, { key: r.league, borderColor: D.changed(r) ? 'var(--accent3)' : undefined },
+    upd.map((r, idx) => !D.show(r) ? null : D.collapsed(r) ? doneCard(r, idx, upd.length, D) : e(Card, { key: r.league, borderColor: D.changed(r) ? 'var(--accent3)' : undefined },
+      collapseBar(r, D),
       D.changed(r) && e(ChangedNote),
       e('div', { className: 'card-header' },
         e('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 } },
@@ -424,7 +433,7 @@ function WeatherWatchView({ data }) {
         move('bench', w.out, w.slot, w.out.proj, w.out.adj, w.out.level, w.out.summary, 'b' + i))),
       r.keep?.length > 0 && e('div', { style: { fontSize: 11, color: 'var(--text3)', marginTop: 4 } },
         'Also in weather, still your best option: ' + r.keep.map(k => `${k.name} (${k.proj} → ${k.adj})`).join(', ')),
-      e(LeagueActions, { leagueId: r.league_id, done: false, onToggle: () => D.toggle(r), onIgnore: () => D.ignore(r) }))),
+      e(LeagueActions, { leagueId: r.league_id, D, r }))),
     !upd.length && flagged.length > 0 && e(Alert, { type: 'success', title: '✅ No changes needed' }, e('p', null, 'Your starters in bad weather are still your best options.')),
     // collapsed: leagues with weather-hit starters but nothing better on the bench
     data.keep?.length > 0 && e('details', { className: 'card', style: { borderLeft: '3px solid var(--accent3)' } },

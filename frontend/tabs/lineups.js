@@ -1,8 +1,17 @@
 /* Fantasy Manager — tabs/lineups.js
    The Lineups tab: its result screens and the list that opens them. Needs core.js loaded first. */
 
+// a finished league collapses to one line (tap ✓ again to reopen it)
+const doneCard = (r, idx, total, D) => e('div', { key: r.league, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', marginBottom: 6,
+    background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, opacity: 0.6 } },
+  idx != null && e('span', { style: { fontFamily: 'Bebas Neue', fontSize: '1.2rem', color: 'var(--accent)', minWidth: 28, textAlign: 'center' } }, idx + 1),
+  e('span', { style: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, textDecoration: 'line-through', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.league),
+  e('button', { onClick: () => D.toggle(r.league_id || r.league), style: { fontSize: 12, fontWeight: 800, color: 'var(--accent)', background: 'transparent', border: '1px solid var(--accent)', borderRadius: 8, padding: '4px 10px' } }, '✓ Done'));
+
 function OptimalLineupView({ data }) {
+  const D = useDone('optimal', data?.week);
   if (!data) return null;
+  const ids = (data.results || []).map(r => r.league_id || r.league);
   const total = (data.results?.length || 0) + (data.optimal_leagues?.length || 0);
   return e('div', null,
     e('div', { className: 'stat-row' },
@@ -11,7 +20,10 @@ function OptimalLineupView({ data }) {
       e(StatTile, { value: data.summary?.need_lineup_changes ?? (data.results?.length || 0), label: 'Lineup Changes', color: 'var(--accent3)' }),
       e(StatTile, { value: data.summary?.have_fa_upgrades ?? 0, label: 'FA Upgrades', color: 'var(--accent4)' })
     ),
-    data.results?.map((r, idx) => e(Card, { key: r.league, borderColor: r.lineup_only ? 'var(--accent4)' : undefined },
+    e(DoneBar, { D, ids }),
+    data.results?.map((r, idx) => (D.hide && D.isDone(r.league_id || r.league)) ? null : D.isDone(r.league_id || r.league)
+      ? doneCard(r, idx, data.results.length, D)
+      : e(Card, { key: r.league, borderColor: r.lineup_only ? 'var(--accent4)' : undefined },
       e('div', { className: 'card-header' },
         e('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 } },
           // league counter: "3 of 33" so you know how many are left to update
@@ -29,6 +41,7 @@ function OptimalLineupView({ data }) {
       ),
       r.lineup_only && e('div', { style: { fontSize: 11, color: 'var(--text3)', marginBottom: 8 } }, 'Roster lineup is already optimal — free agents below would improve it.'),
       e(MovesList, { moves: r.moves, ptsKey: 'pts' }),
+      e(LeagueActions, { leagueId: r.league_id, done: false, onToggle: () => D.toggle(r.league_id || r.league) }),
       r.fa_upgrades?.length > 0 && e('div', { style: { marginBottom: 12 } },
         e('div', { style: { fontSize: 10, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--accent4)', marginBottom: 6 } }, r.taxi_upgrades > 0 ? '🚕 Taxi / 🆓 Free Agent Upgrades' : '🆓 Free Agent Upgrades'),
         r.fa_upgrades.map((u, i) => e('div', { key: i, style: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', background: 'rgba(92,158,255,0.06)', border: '1px solid rgba(92,158,255,0.3)', borderRadius: 8, marginBottom: 4 } },
@@ -273,9 +286,12 @@ function WaiverWatchView({ data }) {
 // ── RESULTS VIEWS ─────────────────────────────────────────────────────────────
 
 function AlertsView({ data, type }) {
+  const D = useDone(`alert-${type}`, data?.week);
   if (!data || !data.results?.length) return e(Alert, { type: 'success', title: '✅ All Clear' }, e('p', null, 'No issues found across your leagues.'));
+  const ids = data.results.map(r => r.league_id || r.league);
   return e('div', null,
-    data.results.map(r => e(Card, { key: r.league, borderColor: 'var(--accent2)' },
+    e(DoneBar, { D, ids }),
+    data.results.map(r => (D.hide && D.isDone(r.league_id || r.league)) ? null : D.isDone(r.league_id || r.league) ? doneCard(r, null, 0, D) : e(Card, { key: r.league, borderColor: 'var(--accent2)' },
       e('div', { className: 'card-header' },
         e('div', null, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
         e(Tag, { color: 'red' }, `${(r.injured || r.questionable || r.on_bye || r.zero_starters || []).length} flagged`)
@@ -288,13 +304,15 @@ function AlertsView({ data, type }) {
           e('span', { className: 'player-team' }, p.team),
           e(Tag, { color: 'red' }, (p.status || '').toUpperCase())
         )
-      )
+      ),
+      e(LeagueActions, { leagueId: r.league_id, done: false, onToggle: () => D.toggle(r.league_id || r.league) })
     ))
   );
 }
 
 // ── NON-QB IN SUPERFLEX VIEW ──────────────────────────────────────────────────
 function SuperflexView({ data }) {
+  const D = useDone('superflex', data?.week);
   if (!data) return null;
   const sm = data.summary || {};
   if (!sm.superflex_leagues) return e(Alert, { type: 'info' }, e('p', null, 'None of your active leagues have a Superflex slot.'));
@@ -308,7 +326,8 @@ function SuperflexView({ data }) {
       e(StatTile, { value: sm.clean ?? 0, label: 'QB in SF', color: 'var(--accent)' }),
       e(StatTile, { value: sm.superflex_leagues ?? 0, label: 'SF Leagues', color: 'var(--text)' })),
     !data.results?.length && e(Alert, { type: 'success', title: '✅ All Clear' }, e('p', null, 'Every Superflex slot has a QB in it.')),
-    data.results?.map(r => e(Card, { key: r.league, borderColor: r.fix ? 'var(--accent2)' : 'var(--accent3)' },
+    e(DoneBar, { D, ids: (data.results || []).map(r => r.league_id || r.league) }),
+    data.results?.map(r => (D.hide && D.isDone(r.league_id || r.league)) ? null : D.isDone(r.league_id || r.league) ? doneCard(r, null, 0, D) : e(Card, { key: r.league, borderColor: r.fix ? 'var(--accent2)' : 'var(--accent3)' },
       e('div', { className: 'card-header' },
         e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
         e(Tag, { color: r.fix ? 'red' : 'orange' }, r.fix ? 'SWAP' : 'CHECK')),
@@ -322,7 +341,8 @@ function SuperflexView({ data }) {
         e('div', { style: { fontSize: 12, fontWeight: 700, color: LV[f.level], marginTop: 4 } }, f.verdict))),
       qbLine('Best bench QB', r.bench_qbs?.[0]),
       !r.bench_qbs?.length && e('div', { style: { fontSize: 11, color: 'var(--text3)', marginTop: 2 } }, 'No QB on your bench'),
-      r.fa_qbs?.length > 0 && qbLine('Top FA QB', r.fa_qbs[0]))),
+      r.fa_qbs?.length > 0 && qbLine('Top FA QB', r.fa_qbs[0]),
+      e(LeagueActions, { leagueId: r.league_id, done: false, onToggle: () => D.toggle(r.league_id || r.league) }))),
     data.clean?.length > 0 && e('details', { className: 'card', style: { borderLeft: '3px solid var(--accent)' } },
       e('summary', { style: { cursor: 'pointer', fontSize: 13, fontWeight: 700, color: 'var(--accent)' } }, `✅ QB in every SF slot (${data.clean.length} league${data.clean.length === 1 ? '' : 's'})`),
       data.clean.map(c => e('div', { key: c.league, style: { fontSize: 12, padding: '6px 0', borderBottom: '1px solid var(--border)', color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, c.league))),
@@ -332,6 +352,7 @@ function SuperflexView({ data }) {
 // ── WEATHER WATCH VIEW ────────────────────────────────────────────────────────
 // Same layout as Optimal Lineup: one numbered card per league that needs a change, in league order.
 function WeatherWatchView({ data }) {
+  const D = useDone('weather', data?.week);
   if (!data) return null;
   const sm = data.summary || {};
   const LV = { bad: ['🌧️ Bad', 'var(--accent2)'], moderate: ['🌦️ Moderate', 'var(--accent3)'] };
@@ -382,7 +403,8 @@ function WeatherWatchView({ data }) {
         g.wind != null && e('div', { style: { fontSize: 10, color: 'var(--text3)' } },
           `${ko(g.kickoff)}${g.venue ? ` · ${g.venue}` : ''} · ${g.temp}°F · wind ${g.wind} mph${g.gust ? ` (gusts ${g.gust})` : ''}${g.snow_in ? ` · snow ${g.snow_in}"` : ''}${g.rain_in ? ` · rain ${g.rain_in}"` : ''}${g.model ? ` · model: ${g.model}` : ''}${g.conditions ? ` · ESPN: ${g.conditions}` : ''}`))))),
     // leagues to update, numbered like Optimal Lineup
-    upd.map((r, idx) => e(Card, { key: r.league },
+    e(DoneBar, { D, ids: upd.map(r => r.league_id || r.league) }),
+    upd.map((r, idx) => (D.hide && D.isDone(r.league_id || r.league)) ? null : D.isDone(r.league_id || r.league) ? doneCard(r, idx, upd.length, D) : e(Card, { key: r.league },
       e('div', { className: 'card-header' },
         e('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 } },
           e('div', { style: { minWidth: 34, textAlign: 'center', flexShrink: 0 } },
@@ -397,7 +419,8 @@ function WeatherWatchView({ data }) {
         move('start', w.in, w.slot, w.in.base ?? w.in.proj, w.in.proj, w.in.weather, w.in.summary ? `${w.in.summary} (already counted)` : null, 's' + i),
         move('bench', w.out, w.slot, w.out.proj, w.out.adj, w.out.level, w.out.summary, 'b' + i))),
       r.keep?.length > 0 && e('div', { style: { fontSize: 11, color: 'var(--text3)', marginTop: 4 } },
-        'Also in weather, still your best option: ' + r.keep.map(k => `${k.name} (${k.proj} → ${k.adj})`).join(', ')))),
+        'Also in weather, still your best option: ' + r.keep.map(k => `${k.name} (${k.proj} → ${k.adj})`).join(', ')),
+      e(LeagueActions, { leagueId: r.league_id, done: false, onToggle: () => D.toggle(r.league_id || r.league) }))),
     !upd.length && flagged.length > 0 && e(Alert, { type: 'success', title: '✅ No changes needed' }, e('p', null, 'Your starters in bad weather are still your best options.')),
     // collapsed: leagues with weather-hit starters but nothing better on the bench
     data.keep?.length > 0 && e('details', { className: 'card', style: { borderLeft: '3px solid var(--accent3)' } },

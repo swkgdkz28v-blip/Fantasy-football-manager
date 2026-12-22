@@ -235,94 +235,72 @@ function WeekSheet({ week, currentWeek, onPick, onClose }) {
     e('div', { className: 'sheet-note' }, `Blue outline = this week (${currentWeek}). Every feature uses the week you pick here.`));
 }
 
-// ── LEAGUE ACTIONS: open the league in Sleeper + a "done" check (saved on this device) ──
-const sleeperUrl = id => `https://sleeper.com/leagues/${id}/team`;
-// Sleeper's app link. Sleeper doesn't publish its app link format, so Settings has a tester:
-// tap each candidate, then "Use" the one that lands on your team. The choice is saved on this device.
-const SLEEPER_APP_LINKS = ['sleeper://leagues/{id}/team', 'sleeper://leagues/{id}', 'sleeper://league/{id}', 'sleeper://league/{id}/team',
-  'sleeper:///leagues/{id}/team', 'sleeper:///leagues/{id}', 'sleeper://sleeper.com/leagues/{id}/team', 'sleeper://app/leagues/{id}/team'];
-const sleeperAppUrl = (id, pat) => (pat || store.get('sleeper.appLink', SLEEPER_APP_LINKS[0])).replace('{id}', id);
-// done/ignore marks are per screen and per week (or per day when a screen has no week), so they reset on their own.
+// ── LEAGUE IGNORE: "I see the recommendation, I'm not making it now" (saved on this device) ──
+// Leagues you fix drop off the list on the next run, so the only mark needed is Ignore.
+// Marks are per screen and per week (or per day when a screen has no week), so they reset on their own.
 // Each mark saves what the screen was recommending when it was tapped (sigOf(row) → list of strings).
 // On a rerun, if the recommendation has anything new in it, the league reopens as "changed".
-// Items that went away (because you made the change) don't reopen it.
-//   Done    = I made the changes.   Ignore = I saw them and I'm not making them now.
 function useDone(screen, week, sigOf) {
   const key = `done.${(store.get('username', '') || 'me').toLowerCase()}.${screen}.${week || new Date().toISOString().slice(0, 10)}`;
-  // stored as { leagueId: { k: 'done'|'ignore', s: [items] } }; older saves were a list of ids or { id: [items] }
-  const norm = v => (v && !Array.isArray(v) && typeof v === 'object') ? v : { k: 'done', s: Array.isArray(v) ? v : null };
+  // stored as { leagueId: { k: 'ignore', s: [items] } }; older saves (lists of ids, or Done marks) count as Ignore
+  const norm = v => ({ k: 'ignore', s: Array.isArray(v) ? v : (v && typeof v === 'object' ? v.s ?? null : null) });
   const load = () => { const v = store.get(key, {});
     const o = Array.isArray(v) ? Object.fromEntries(v.map(id => [id, null])) : (v || {});
     return Object.fromEntries(Object.entries(o).map(([id, x]) => [id, norm(x)])); };
   const [marks, setMarks] = useState(load);
-  const [open, setOpen] = useState(() => new Set());   // marked leagues you've tapped open again (not saved)
-  // filter: all | todo | done | ignore — remembered per screen (older "Hide done" = To do)
-  const loadView = () => store.get(`${key}.view`, store.get(`${key}.hide`, false) ? 'todo' : 'all');
+  const [open, setOpen] = useState(() => new Set());   // ignored leagues you've tapped open again (not saved)
+  // filter: all | todo | ignore — remembered per screen
+  const loadView = () => { const v = store.get(`${key}.view`, store.get(`${key}.hide`, false) ? 'todo' : 'all'); return ['all', 'todo', 'ignore'].includes(v) ? v : 'all'; };
   const [view, setViewS] = useState(loadView);
   useEffect(() => { setMarks(load()); setViewS(loadView()); }, [key]);
   const save = m => { setMarks(m); store.set(key, m); };
   const idOf = r => r.league_id || r.league;
   const sig = r => { try { return [...new Set((sigOf ? sigOf(r) : []).map(String))].sort(); } catch (_) { return []; } };
-  // 'open' | 'done' | 'ignore' | 'changed'
+  // 'open' | 'ignore' | 'changed'
   const state = r => {
     const m = marks[idOf(r)];
     if (!m) return 'open';
-    if (m.s != null && sig(r).some(x => !m.s.includes(x))) return 'changed';
-    return m.k === 'ignore' ? 'ignore' : 'done';
+    return (m.s != null && sig(r).some(x => !m.s.includes(x))) ? 'changed' : 'ignore';
   };
-  const set = (r, k) => { const id = idOf(r); const m = { ...marks };
-    if (state(r) === k) delete m[id]; else m[id] = { k, s: sig(r) };   // tap again to undo; otherwise (re)mark with today's recommendation
-    if (open.has(id)) { const n = new Set(open); n.delete(id); setOpen(n); }
-    save(m); };
   const flip = r => { const n = new Set(open); const id = idOf(r); n.has(id) ? n.delete(id) : n.add(id); setOpen(n); };
   return {
-    state, expanded: r => open.has(idOf(r)), expand: flip,
-    collapsed: r => ['done', 'ignore'].includes(state(r)) && !open.has(idOf(r)),
-    isDone: r => ['done', 'ignore'].includes(state(r)), changed: r => state(r) === 'changed',
-    toggle: r => set(r, 'done'), ignore: r => set(r, 'ignore'),
-    reopen: r => { const m = { ...marks }; delete m[idOf(r)]; save(m); },
+    state, changed: r => state(r) === 'changed', isDone: r => state(r) === 'ignore',
+    expanded: r => open.has(idOf(r)), expand: flip, collapsed: r => state(r) === 'ignore' && !open.has(idOf(r)),
+    // tap Ignore: ignore (or re-ignore with today's recommendation); tap Ignored: undo
+    ignore: r => { const id = idOf(r); const m = { ...marks };
+      if (state(r) === 'ignore') delete m[id]; else m[id] = { k: 'ignore', s: sig(r) };
+      if (open.has(id)) { const n = new Set(open); n.delete(id); setOpen(n); }
+      save(m); },
     view, setView: v => { setViewS(v); store.set(`${key}.view`, v); },
-    show: r => { const st = state(r); return view === 'all' || (view === 'todo' ? (st === 'open' || st === 'changed') : st === view); },
-    countIn: rows => rows.filter(r => state(r) === 'done').length,
+    show: r => { const st = state(r); return view === 'all' || (view === 'todo' ? st !== 'ignore' : st === 'ignore'); },
     countIgnored: rows => rows.filter(r => state(r) === 'ignore').length, clear: () => save({}),
   };
 }
-// shown at the top of a card that was marked done/ignored but now has new recommendations
+// shown at the top of an ignored card that now has new recommendations
 const ChangedNote = () => e('div', { style: { fontSize: 12, fontWeight: 800, color: 'var(--accent3)', background: 'rgba(255,170,0,0.08)',
-  border: '1px solid var(--accent3)', borderRadius: 8, padding: '6px 10px', marginBottom: 8 } }, '⚠ New changes since you marked this');
-function LeagueActions({ leagueId, D, r, done, onToggle, onIgnore }) {
-  const st = D && r ? D.state(r) : (done ? 'done' : 'open');
-  const isD = st === 'done', isI = st === 'ignore';
-  const tog = D && r ? () => D.toggle(r) : onToggle, ign = D && r ? () => D.ignore(r) : onIgnore;
-  return e('div', { style: { display: 'flex', gap: 6, marginTop: 8, marginBottom: 8, paddingTop: 8, borderTop: '1px solid var(--border)' } },
-    e('button', { onClick: tog, style: { flex: 1, padding: '8px 4px', fontSize: 13, fontWeight: 800, borderRadius: 8, cursor: 'pointer',
-      border: `1px solid ${isD ? 'var(--accent)' : 'var(--border)'}`, background: isD ? 'rgba(0,229,160,0.12)' : 'transparent', color: isD ? 'var(--accent)' : 'var(--text2)' } },
-      isD ? '✓ Done' : '○ Done'),
-    ign && e('button', { onClick: ign, title: 'Seen it, not making these changes now', style: { flex: 1, padding: '8px 4px', fontSize: 13, fontWeight: 800, borderRadius: 8, cursor: 'pointer',
-      border: `1px solid ${isI ? 'var(--text2)' : 'var(--border)'}`, background: isI ? 'var(--surface2)' : 'transparent', color: isI ? 'var(--text)' : 'var(--text3)' } }, isI ? '⊘ Ignored' : '⊘ Ignore'),
-    leagueId && e('a', { href: sleeperAppUrl(leagueId), onClick: () => store.set('sleeper.lastLeague', leagueId),
-      style: { flex: 1, textAlign: 'center', padding: '8px 6px', fontSize: 13, fontWeight: 800, borderRadius: 8, textDecoration: 'none',
-               border: '1px solid var(--accent4)', color: 'var(--accent4)' } }, 'Sleeper app'),
-    leagueId && e('a', { href: sleeperUrl(leagueId), target: '_blank', rel: 'noopener', title: 'Open on sleeper.com',
-      style: { padding: '8px 10px', fontSize: 12, fontWeight: 700, borderRadius: 8, textDecoration: 'none',
-               border: '1px solid var(--border)', color: 'var(--text2)' } }, 'Web ↗'));
+  border: '1px solid var(--accent3)', borderRadius: 8, padding: '6px 10px', marginBottom: 8 } }, '⚠ New changes since you ignored this');
+function LeagueActions({ D, r }) {
+  const isI = D.state(r) === 'ignore';
+  return e('div', { style: { display: 'flex', marginTop: 8, marginBottom: 8, paddingTop: 8, borderTop: '1px solid var(--border)' } },
+    e('button', { onClick: () => D.ignore(r), title: 'Seen it, not making these changes now', style: { flex: 1, padding: '8px 4px', fontSize: 13, fontWeight: 800, borderRadius: 8, cursor: 'pointer',
+      border: `1px solid ${isI ? 'var(--text2)' : 'var(--border)'}`, background: isI ? 'var(--surface2)' : 'transparent', color: isI ? 'var(--text)' : 'var(--text3)' } },
+      isI ? '⊘ Ignored · tap to undo' : '⊘ Ignore'));
 }
-// progress line + All / To do / Done / Ignored filter for the top of a list (rows = the screen's league rows)
+// progress line + All / To do / Ignored filter for the top of a list (rows = the screen's league rows)
 function DoneBar({ D, rows }) {
   if (!rows.length) return null;
-  const n = D.countIn(rows), ig = D.countIgnored(rows), ch = rows.filter(D.changed).length, all = rows.length, todo = all - n - ig;
+  const ig = D.countIgnored(rows), ch = rows.filter(D.changed).length, all = rows.length, todo = all - ig;
   const chip = (v, label, count) => e('button', { key: v, onClick: () => D.setView(v), style: { flex: 1, padding: '6px 4px', fontSize: 12, fontWeight: 700, borderRadius: 8, whiteSpace: 'nowrap',
     border: `1px solid ${D.view === v ? 'var(--accent)' : 'var(--border)'}`, background: D.view === v ? 'var(--surface2)' : 'transparent', color: D.view === v ? 'var(--text)' : 'var(--text3)' } },
     `${label} ${count}`);
   return e('div', { style: { margin: '0 0 10px' } },
-    e('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 } },
-      e('div', { style: { flex: 1, fontSize: 12, fontWeight: 700, color: todo === 0 ? 'var(--accent)' : 'var(--text2)' } },
-        todo === 0 ? `✓ All ${all} handled` : `${n} of ${all} done`,
-        ig > 0 && e('span', { style: { color: 'var(--text3)' } }, ` · ⊘ ${ig} ignored`),
+    (ig + ch > 0) && e('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 } },
+      e('div', { style: { flex: 1, fontSize: 12, fontWeight: 700, color: 'var(--text2)' } },
+        `${todo} to do · ⊘ ${ig} ignored`,
         ch > 0 && e('span', { style: { color: 'var(--accent3)' } }, ` · ⚠ ${ch} reopened`)),
-      (n + ig + ch > 0) && e('button', { onClick: D.clear, style: { padding: '4px 10px', fontSize: 12, borderRadius: 8, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text3)' } }, 'Reset')),
+      e('button', { onClick: D.clear, style: { padding: '4px 10px', fontSize: 12, borderRadius: 8, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text3)' } }, 'Reset')),
     e('div', { style: { display: 'flex', gap: 6 } },
-      chip('all', 'All', all), chip('todo', 'To do', todo), chip('done', '✓ Done', n), chip('ignore', '⊘ Ignored', ig)));
+      chip('all', 'All', all), chip('todo', 'To do', todo), chip('ignore', '⊘ Ignored', ig)));
 }
 
 // ── WEATHER PENALTIES (the user's own values; saved on this device) ──────────
@@ -447,26 +425,6 @@ function NotesBackup() {
     e('div', { className: 'sheet-note' }, 'Notes are saved only on this device. Export to back them up (save to Files or send to yourself); Import restores them.'));
 }
 
-// tester for Sleeper's app link format (see SLEEPER_APP_LINKS)
-function SleeperLinkTest() {
-  const [open, setOpen] = useState(false);
-  const [id, setId] = useState(() => store.get('sleeper.lastLeague', ''));
-  const [cur, setCur] = useState(() => store.get('sleeper.appLink', SLEEPER_APP_LINKS[0]));
-  return e('div', { className: 'sheet-section' },
-    e('div', { onClick: () => setOpen(!open), style: { fontSize: 13, fontWeight: 700, cursor: 'pointer' } }, `📱 Sleeper app link ${open ? '▾' : '▸'}`),
-    open && e('div', { style: { marginTop: 8 } },
-      e('div', { className: 'sheet-note', style: { marginTop: 0 } }, 'Tap Open on each one. When one lands on your team in the Sleeper app, come back and tap Use. League ID below is the last league you opened (from a Sleeper app button).'),
-      e('input', { className: 'field', value: id, placeholder: 'League ID', inputMode: 'numeric', onChange: ev => setId(ev.target.value.trim()), style: { width: '100%', margin: '6px 0' } }),
-      SLEEPER_APP_LINKS.map((pat, i) => e('div', { key: pat, style: { display: 'flex', alignItems: 'center', gap: 6, padding: '6px 0', borderTop: '1px solid var(--border)' } },
-        e('span', { style: { fontFamily: 'Bebas Neue', fontSize: '1.1rem', minWidth: 18, color: 'var(--text3)' } }, i + 1),
-        e('span', { style: { flex: 1, minWidth: 0, fontSize: 11, color: pat === cur ? 'var(--accent)' : 'var(--text2)', wordBreak: 'break-all' } }, pat.replace('{id}', '…')),
-        e('a', { href: id ? sleeperAppUrl(id, pat) : undefined, style: { padding: '5px 10px', fontSize: 12, fontWeight: 800, borderRadius: 8, textDecoration: 'none',
-          border: '1px solid var(--accent4)', color: 'var(--accent4)', opacity: id ? 1 : 0.4 } }, 'Open'),
-        e('button', { onClick: () => { store.set('sleeper.appLink', pat); setCur(pat); }, style: { padding: '5px 10px', fontSize: 12, fontWeight: 800, borderRadius: 8,
-          border: `1px solid ${pat === cur ? 'var(--accent)' : 'var(--border)'}`, background: pat === cur ? 'rgba(0,229,160,0.12)' : 'transparent', color: pat === cur ? 'var(--accent)' : 'var(--text3)' } },
-          pat === cur ? '✓ In use' : 'Use')))));
-}
-
 function SettingsSheet({ username, me, onSave, onClearCache, onClose }) {
   const [name, setName] = useState(username || '');
   const [busy, setBusy] = useState(false);
@@ -488,7 +446,6 @@ function SettingsSheet({ username, me, onSave, onClearCache, onClose }) {
         err && e('div', { style: { color: 'var(--accent2)', fontSize: 13, marginTop: 8 } }, err),
         me && e('div', { className: 'sheet-note' }, `Signed in as ${me.display_name} · ${me.leagues} leagues in ${me.season}`))),
     e(NotesBackup),
-    e(SleeperLinkTest),
     e('div', { className: 'sheet-section' },
       e('button', { className: 'secondary', style: { width: '100%' }, onClick: () => { onClearCache(); onClose(); } }, 'Clear saved results'),
       e('div', { className: 'sheet-note' }, 'Results are kept while the app is open so switching tabs is instant. Pull fresh data with ↻ on any screen.')),

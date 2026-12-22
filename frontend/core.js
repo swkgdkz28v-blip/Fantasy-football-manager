@@ -237,8 +237,11 @@ function WeekSheet({ week, currentWeek, onPick, onClose }) {
 
 // ── LEAGUE ACTIONS: open the league in Sleeper + a "done" check (saved on this device) ──
 const sleeperUrl = id => `https://sleeper.com/leagues/${id}/team`;
-// Sleeper's app link (not documented by Sleeper; sleeper.com links open the website on iPhone, not the app)
-const sleeperAppUrl = id => `sleeper://leagues/${id}/team`;
+// Sleeper's app link. Sleeper doesn't publish its app link format, so Settings has a tester:
+// tap each candidate, then "Use" the one that lands on your team. The choice is saved on this device.
+const SLEEPER_APP_LINKS = ['sleeper://leagues/{id}/team', 'sleeper://leagues/{id}', 'sleeper://league/{id}', 'sleeper://league/{id}/team',
+  'sleeper:///leagues/{id}/team', 'sleeper:///leagues/{id}', 'sleeper://sleeper.com/leagues/{id}/team', 'sleeper://app/leagues/{id}/team'];
+const sleeperAppUrl = (id, pat) => (pat || store.get('sleeper.appLink', SLEEPER_APP_LINKS[0])).replace('{id}', id);
 // done/ignore marks are per screen and per week (or per day when a screen has no week), so they reset on their own.
 // Each mark saves what the screen was recommending when it was tapped (sigOf(row) → list of strings).
 // On a rerun, if the recommendation has anything new in it, the league reopens as "changed".
@@ -289,7 +292,7 @@ function LeagueActions({ leagueId, done, onToggle, onIgnore }) {
       done ? '✓ Done' : '○ Done'),
     onIgnore && e('button', { onClick: onIgnore, title: 'Seen it, not making these changes now', style: { flex: 1, padding: '8px 4px', fontSize: 13, fontWeight: 800, borderRadius: 8, cursor: 'pointer',
       border: '1px solid var(--border)', background: 'transparent', color: 'var(--text3)' } }, '⊘ Ignore'),
-    leagueId && e('a', { href: sleeperAppUrl(leagueId),
+    leagueId && e('a', { href: sleeperAppUrl(leagueId), onClick: () => store.set('sleeper.lastLeague', leagueId),
       style: { flex: 1, textAlign: 'center', padding: '8px 6px', fontSize: 13, fontWeight: 800, borderRadius: 8, textDecoration: 'none',
                border: '1px solid var(--accent4)', color: 'var(--accent4)' } }, 'Sleeper app'),
     leagueId && e('a', { href: sleeperUrl(leagueId), target: '_blank', rel: 'noopener', title: 'Open on sleeper.com',
@@ -436,6 +439,26 @@ function NotesBackup() {
     e('div', { className: 'sheet-note' }, 'Notes are saved only on this device. Export to back them up (save to Files or send to yourself); Import restores them.'));
 }
 
+// tester for Sleeper's app link format (see SLEEPER_APP_LINKS)
+function SleeperLinkTest() {
+  const [open, setOpen] = useState(false);
+  const [id, setId] = useState(() => store.get('sleeper.lastLeague', ''));
+  const [cur, setCur] = useState(() => store.get('sleeper.appLink', SLEEPER_APP_LINKS[0]));
+  return e('div', { className: 'sheet-section' },
+    e('div', { onClick: () => setOpen(!open), style: { fontSize: 13, fontWeight: 700, cursor: 'pointer' } }, `📱 Sleeper app link ${open ? '▾' : '▸'}`),
+    open && e('div', { style: { marginTop: 8 } },
+      e('div', { className: 'sheet-note', style: { marginTop: 0 } }, 'Tap Open on each one. When one lands on your team in the Sleeper app, come back and tap Use. League ID below is the last league you opened (from a Sleeper app button).'),
+      e('input', { className: 'field', value: id, placeholder: 'League ID', inputMode: 'numeric', onChange: ev => setId(ev.target.value.trim()), style: { width: '100%', margin: '6px 0' } }),
+      SLEEPER_APP_LINKS.map((pat, i) => e('div', { key: pat, style: { display: 'flex', alignItems: 'center', gap: 6, padding: '6px 0', borderTop: '1px solid var(--border)' } },
+        e('span', { style: { fontFamily: 'Bebas Neue', fontSize: '1.1rem', minWidth: 18, color: 'var(--text3)' } }, i + 1),
+        e('span', { style: { flex: 1, minWidth: 0, fontSize: 11, color: pat === cur ? 'var(--accent)' : 'var(--text2)', wordBreak: 'break-all' } }, pat.replace('{id}', '…')),
+        e('a', { href: id ? sleeperAppUrl(id, pat) : undefined, style: { padding: '5px 10px', fontSize: 12, fontWeight: 800, borderRadius: 8, textDecoration: 'none',
+          border: '1px solid var(--accent4)', color: 'var(--accent4)', opacity: id ? 1 : 0.4 } }, 'Open'),
+        e('button', { onClick: () => { store.set('sleeper.appLink', pat); setCur(pat); }, style: { padding: '5px 10px', fontSize: 12, fontWeight: 800, borderRadius: 8,
+          border: `1px solid ${pat === cur ? 'var(--accent)' : 'var(--border)'}`, background: pat === cur ? 'rgba(0,229,160,0.12)' : 'transparent', color: pat === cur ? 'var(--accent)' : 'var(--text3)' } },
+          pat === cur ? '✓ In use' : 'Use')))));
+}
+
 function SettingsSheet({ username, me, onSave, onClearCache, onClose }) {
   const [name, setName] = useState(username || '');
   const [busy, setBusy] = useState(false);
@@ -457,6 +480,7 @@ function SettingsSheet({ username, me, onSave, onClearCache, onClose }) {
         err && e('div', { style: { color: 'var(--accent2)', fontSize: 13, marginTop: 8 } }, err),
         me && e('div', { className: 'sheet-note' }, `Signed in as ${me.display_name} · ${me.leagues} leagues in ${me.season}`))),
     e(NotesBackup),
+    e(SleeperLinkTest),
     e('div', { className: 'sheet-section' },
       e('button', { className: 'secondary', style: { width: '100%' }, onClick: () => { onClearCache(); onClose(); } }, 'Clear saved results'),
       e('div', { className: 'sheet-note' }, 'Results are kept while the app is open so switching tabs is instant. Pull fresh data with ↻ on any screen.')),

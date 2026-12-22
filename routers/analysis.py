@@ -6794,6 +6794,29 @@ async def get_playoff_tracker(req: UserRequest):
                     "then points for; clinch math goes by wins only and assumes you lose ties, so ✅/❌ are never early."}
 
 
+@router.post("/analysis/bracket-debug")
+async def get_bracket_debug(req: UserLeagueRequest):
+    """Raw bracket data for one league (for troubleshooting Playoff Tracker): settings, brackets, playoff-week scores."""
+    user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
+    lg = next((l for l in leagues if l["name"] == req.league_name or l["league_id"] == req.league_name), None)
+    if not lg:
+        raise HTTPException(status_code=404, detail="League not found")
+    lid, st = lg["league_id"], lg.get("settings") or {}
+    pws = int(st.get("playoff_week_start") or 15)
+    rosters, league_users, wb, lb = await asyncio.gather(get_rosters(lid), get_league_users(lid), get_bracket(lid, "winners"), get_bracket(lid, "losers"))
+    weeks = [w for w in range(pws, min(current_week, 18) + 1)]
+    mus = await asyncio.gather(*[get_matchups(lid, w) for w in weeks])
+    my = next((r for r in rosters if r.get("owner_id") == user["user_id"]), None)
+    keep = ("playoff_week_start", "playoff_teams", "playoff_round_type", "playoff_type", "playoff_seed_type", "num_teams", "last_scored_leg", "leg")
+    return {"league": lg["name"], "league_id": lid, "status": lg.get("status"), "nfl_week": current_week,
+            "nfl_state": {k: nfl_state.get(k) for k in ("week", "display_week", "leg", "season_type")} if isinstance(nfl_state, dict) else None,
+            "settings": {k: st.get(k) for k in keep}, "my_roster_id": (my or {}).get("roster_id"),
+            "teams": {r["roster_id"]: _team_name(r, league_users, f"Team {r['roster_id']}") for r in rosters},
+            "winners": wb, "losers": lb,
+            "matchups": {w: [{"r": m.get("roster_id"), "m": m.get("matchup_id"), "pts": m.get("custom_points") or m.get("points")} for m in (mu or [])]
+                         for w, mu in zip(weeks, mus)}}
+
+
 # ── TEAM TAGS (MattSB only): preseason expectation tag vs what actually happened ──
 import re as _re
 _TAG_RE = _re.compile(r"(?:^|-\s*)([1-4])([SC])(\d)(NP|P)$")

@@ -852,6 +852,24 @@ function LeagueExportView({ data }) {
 }
 
 // ── PLAYOFF TRACKER VIEW ──────────────────────────────────────────────────────
+// 🐞 copies one league's raw bracket data so a wrong Playoff Tracker row can be diagnosed
+function BracketDebug({ league }) {
+  const [txt, setTxt] = useState(null), [busy, setBusy] = useState(false), [copied, setCopied] = useState(false);
+  const load = async () => { if (txt != null) { setTxt(null); return; } setBusy(true);
+    try { setTxt(JSON.stringify(await API.post('/analysis/bracket-debug', { username: store.get('username', ''), league_name: league }))); }
+    catch (err) { setTxt(`error: ${err.message}`); } setBusy(false); };
+  const copy = async () => { try { await navigator.clipboard.writeText(txt); }
+    catch (_) { const t = document.createElement('textarea'); t.value = txt; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); } catch (__) {} t.remove(); }
+    setCopied(true); setTimeout(() => setCopied(false), 2500); };
+  return e('div', { style: { marginTop: 4 } },
+    e('button', { onClick: load, style: { fontSize: 10, padding: '2px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text3)' } },
+      busy ? 'Loading…' : txt != null ? '🐞 hide' : '🐞 debug'),
+    txt != null && e('div', { style: { marginTop: 6 } },
+      e('button', { onClick: copy, style: { fontSize: 12, fontWeight: 800, padding: '6px 12px', borderRadius: 8, border: '1px solid var(--accent)', background: copied ? 'rgba(0,229,160,0.12)' : 'transparent', color: 'var(--accent)' } },
+        copied ? '✓ Copied — paste it in the chat' : '📋 Copy bracket data'),
+      e('textarea', { readOnly: true, value: txt, onFocus: ev => ev.target.select(), style: { width: '100%', height: 80, marginTop: 6, fontSize: 10, background: 'var(--surface2)', color: 'var(--text2)', border: '1px solid var(--border)', borderRadius: 6 } })));
+}
+
 function PlayoffTrackerView({ data }) {
   useNotesVersion();
   if (!data?.groups) return null;
@@ -886,7 +904,8 @@ function PlayoffTrackerView({ data }) {
       e('div', { style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
         `${x.team} · ${x.record} · ${x.playoff_teams} make it${x.byes ? ` · ${x.byes} bye${x.byes === 1 ? '' : 's'}` : ''}`),
       e('div', { style: { fontSize: 12, fontWeight: 700, color, marginTop: 2 } }, x.line),
-      gameLine(x.week_game, dim)));
+      gameLine(x.week_game, dim),
+      e(BracketDebug, { league: x.league })));
   const sec = (t, n, color, sub) => e('div', { style: { margin: '14px 0 6px' } },
     e('div', { style: { fontSize: 12, fontWeight: 800, color, letterSpacing: 0.5, textTransform: 'uppercase' } }, `${t} (${n})`),
     sub && e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, sub));

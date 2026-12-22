@@ -237,6 +237,8 @@ function WeekSheet({ week, currentWeek, onPick, onClose }) {
 
 // ── LEAGUE ACTIONS: open the league in Sleeper + a "done" check (saved on this device) ──
 const sleeperUrl = id => `https://sleeper.com/leagues/${id}/team`;
+// Sleeper's app link (not documented by Sleeper; sleeper.com links open the website on iPhone, not the app)
+const sleeperAppUrl = id => `sleeper://leagues/${id}/team`;
 // done marks are per screen and per week (or per day when a screen has no week), so they reset on their own
 function useDone(screen, week) {
   const key = `done.${(store.get('username', '') || 'me').toLowerCase()}.${screen}.${week || new Date().toISOString().slice(0, 10)}`;
@@ -252,9 +254,12 @@ function LeagueActions({ leagueId, done, onToggle }) {
     e('button', { onClick: onToggle, style: { flex: 1, padding: '8px 6px', fontSize: 13, fontWeight: 800, borderRadius: 8, cursor: 'pointer',
       border: `1px solid ${done ? 'var(--accent)' : 'var(--border)'}`, background: done ? 'rgba(0,229,160,0.12)' : 'transparent', color: done ? 'var(--accent)' : 'var(--text2)' } },
       done ? '✓ Done' : '○ Mark done'),
-    leagueId && e('a', { href: sleeperUrl(leagueId), target: '_blank', rel: 'noopener',
+    leagueId && e('a', { href: sleeperAppUrl(leagueId),
       style: { flex: 1, textAlign: 'center', padding: '8px 6px', fontSize: 13, fontWeight: 800, borderRadius: 8, textDecoration: 'none',
-               border: '1px solid var(--accent4)', color: 'var(--accent4)' } }, 'Open in Sleeper ↗'));
+               border: '1px solid var(--accent4)', color: 'var(--accent4)' } }, 'Open in Sleeper app'),
+    leagueId && e('a', { href: sleeperUrl(leagueId), target: '_blank', rel: 'noopener', title: 'Open on sleeper.com',
+      style: { padding: '8px 10px', fontSize: 12, fontWeight: 700, borderRadius: 8, textDecoration: 'none',
+               border: '1px solid var(--border)', color: 'var(--text2)' } }, 'Web ↗'));
 }
 // "x of y done" + hide toggle for the top of a list
 function DoneBar({ D, ids }) {

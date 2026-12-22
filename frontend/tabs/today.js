@@ -286,12 +286,25 @@ function WeekAnalysisView({ data }) {
 
 function WeekRecordView({ data }) {
   const [open, setOpen] = useState(null);
+  const [brk, setBrk] = useState('all');          // all | playoff | consolation | regular
   if (!data?.results?.length) return e(Alert, { type: 'info' }, e('p', null, 'No matchup data found.'));
-  const sm = data.summary || {};
-  const live = data.results.filter(r => r.status === 'LIVE');
-  const finals = data.results.filter(r => r.status === 'FINAL');
-  const pregame = data.results.filter(r => r.status === 'PREGAME');
-  const flipped = data.results.filter(r => r.flipped);
+  const all = data.results;
+  const counts = { playoff: all.filter(r => r.bracket === 'playoff').length, consolation: all.filter(r => r.bracket === 'consolation').length,
+                   regular: all.filter(r => (r.bracket || 'regular') === 'regular').length };
+  const res = brk === 'all' ? all : all.filter(r => (r.bracket || 'regular') === brk);
+  // tiles follow the filter
+  const rec = (rows, k) => { const w = rows.filter(r => r[k]).length; return `${w}-${rows.length - w}`; };
+  const fin = res.filter(r => r.status === 'FINAL');
+  const sm = { projected: rec(res, 'proj_win'), expected: rec(res, 'exp_win'), finals: fin.length,
+               final: `${fin.filter(r => r.actual_won).length}-${fin.filter(r => !r.actual_won && !r.actual_tied).length}`,
+               flipped_up: res.filter(r => r.flipped && r.exp_win).length, flipped_down: res.filter(r => r.flipped && !r.exp_win).length };
+  const live = res.filter(r => r.status === 'LIVE');
+  const finals = fin;
+  const pregame = res.filter(r => r.status === 'PREGAME');
+  const flipped = res.filter(r => r.flipped);
+  const showBrk = counts.playoff + counts.consolation > 0;
+  const seg = (k, label) => e('button', { key: k, onClick: () => setBrk(k), style: { flex: 1, padding: '7px 4px', fontSize: 12, fontWeight: 700, borderRadius: 8,
+    border: `1px solid ${brk === k ? 'var(--accent)' : 'var(--border)'}`, background: brk === k ? 'var(--surface2)' : 'transparent', color: brk === k ? 'var(--text)' : 'var(--text3)' } }, label);
   const col = w => w ? 'var(--accent)' : 'var(--accent2)';
   const STATE = { final: ['✅', 'final', 'var(--text2)'], live: ['🔴', 'live', 'var(--accent4)'], pre: ['⏳', 'to play', 'var(--text3)'] };
   const sideList = (title, players, total) => e('div', { style: { flex: 1, minWidth: 0 } },
@@ -308,7 +321,9 @@ function WeekRecordView({ data }) {
     e('div', { onClick: () => setOpen(open === r.league ? null : r.league), style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', cursor: 'pointer' } },
       e('div', { style: { flex: 1, minWidth: 0 } },
         e('div', { style: { fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.league),
-        e('div', { style: { fontSize: 11, color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${r.team ? r.team + ' · ' : ''}vs ${r.opp_name}`)),
+        e('div', { style: { fontSize: 11, color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+          r.bracket === 'playoff' ? e('span', { style: { color: 'var(--accent)', fontWeight: 700 } }, '🏆 ') : r.bracket === 'consolation' ? e('span', { style: { color: 'var(--text3)' } }, 'consolation · ') : null,
+          `${r.team ? r.team + ' · ' : ''}vs ${r.opp_name}`)),
       e('div', { style: { textAlign: 'center', minWidth: 78 } },
         e('div', { style: { fontSize: 11, color: col(r.proj_win) } }, `${r.my_proj.toFixed(1)}–${r.opp_proj.toFixed(1)}`),
         e('div', { style: { fontSize: 9, color: 'var(--text3)' } }, `proj ${r.win_prob}%`)),
@@ -330,6 +345,11 @@ function WeekRecordView({ data }) {
       e(StatTile, { value: sm.finals > 0 ? sm.final : '—', label: `Final (${sm.finals ?? 0})`, color: 'var(--accent)' }),
       e(StatTile, { value: `+${sm.flipped_up ?? 0} / −${sm.flipped_down ?? 0}`, label: 'Flipped vs Proj', color: 'var(--text2)' })
     ),
+    // bracket filter (only once playoffs have started somewhere)
+    showBrk && e('div', { style: { display: 'flex', gap: 6, marginBottom: 10 } },
+      seg('all', `All (${all.length})`), seg('playoff', `🏆 Playoffs (${counts.playoff})`), seg('consolation', `Consolation (${counts.consolation})`),
+      counts.regular > 0 ? seg('regular', `Regular (${counts.regular})`) : null),
+    showBrk && !res.length && e(Alert, { type: 'info' }, e('p', null, 'No games in this group this week.')),
     data.have_schedule === false && e(Alert, { type: 'warning' }, e('p', null, 'Live game status unavailable — in-progress players are estimated at 50%.')),
     e('div', { style: { fontSize: 11, color: 'var(--text3)', marginBottom: 12, lineHeight: 1.5 } },
       'Projected = pre-game projections (frozen). Expected now: ✅ game over → actual points · 🔴 in progress → points so far + projection for the part of the game left · ⏳ not started → projection. Tap a league to see every player.'),

@@ -6499,51 +6499,85 @@ async def get_weather_impact(req: WeatherImpactRequest):
 
 # ── PLAYOFF TRACKER (replaces Playoff Calendar) ──────────────────────────────
 
-def _bracket_game(wb, rnd, me):
-    """The bracket game I'm in for round `rnd`. Sleeper fills a round's teams only after the previous round is
-    processed (usually Tuesday), so also follow t1_from/t2_from ({'w': m} = winner of game m) when I'm in game m
-    and it isn't decided against me yet. Returns (game, opponent roster id or None)."""
-    by_m = {g.get("m"): g for g in wb or []}
+def _bracket_resolver(bk, scores=None):
+    """Follow a Sleeper bracket through t1_from/t2_from ({'w': m} winner of game m, {'l': m} loser of m), any depth.
+    Sleeper fills a round's teams and results only after it processes the round (often a day or more late), so a
+    game with no result yet can be decided from `scores` = {m: {roster_id: points}} once its games are final."""
+    by_m = {g.get("m"): g for g in bk or []}
+    memo = {}
 
-    def slot_is_me(team, frm):
-        if team is not None:
-            return team == me
-        frm = frm or {}
-        if frm.get("l") is not None:                      # loser of game m (placement games) — only once it's decided
-            src = by_m.get(frm.get("l"))
-            return bool(src and src.get("l") == me)
-        src = by_m.get(frm.get("w"))
-        return bool(src and me in (src.get("t1"), src.get("t2")) and src.get("w") in (None, me))
-
-    def slot_team(team, frm):
+    def slot(team, frm):
         if team is not None:
             return team
         frm = frm or {}
-        src = by_m.get(frm.get("l") if frm.get("l") is not None else frm.get("w"))
-        return (src.get("l") if frm.get("l") is not None else src.get("w")) if src else None
+        if frm.get("w") is not None:
+            return outcome(frm["w"])[0]
+        if frm.get("l") is not None:
+            return outcome(frm["l"])[1]
+        return None
 
+    def teams(g):
+        return slot(g.get("t1"), g.get("t1_from")), slot(g.get("t2"), g.get("t2_from"))
+
+    def outcome(m):
+        """(winner, loser) of game m, or (None, None) if not decided."""
+        if m in memo:
+            return memo[m]
+        memo[m] = (None, None)                                   # guard against loops
+        g = by_m.get(m)
+        res = (None, None)
+        if g:
+            if g.get("w") is not None:
+                res = (g["w"], g.get("l"))
+            else:
+                a, b = teams(g)
+                sc = (scores or {}).get(m) or {}
+                if a is not None and b is not None and a in sc and b in sc and (sc[a] or sc[b]):
+                    res = (a, b) if sc[a] >= sc[b] else (b, a)
+        memo[m] = res
+        return res
+
+    def could_be(team, frm, me):
+        """Could this slot be me? An undecided winner-of slot counts if I'm still in that game (any depth)."""
+        if team is not None:
+            return team == me
+        frm = frm or {}
+        if frm.get("w") is not None:
+            w, _ = outcome(frm["w"])
+            if w is not None:
+                return w == me
+            g = by_m.get(frm["w"])
+            return bool(g) and (could_be(g.get("t1"), g.get("t1_from"), me) or could_be(g.get("t2"), g.get("t2_from"), me))
+        if frm.get("l") is not None:
+            return outcome(frm["l"])[1] == me
+        return False
+
+    return {"slot": slot, "teams": teams, "outcome": outcome, "could_be": could_be, "by_m": by_m}
+
+
+def _bracket_game(wb, rnd, me, scores=None):
+    """The bracket game I'm in for round `rnd` (following unfilled slots through earlier rounds).
+    Returns (game, opponent roster id or None)."""
+    R = _bracket_resolver(wb, scores)
     for g in wb or []:
         if g.get("r") != rnd:
             continue
-        if slot_is_me(g.get("t1"), g.get("t1_from")):
-            return g, slot_team(g.get("t2"), g.get("t2_from"))
-        if slot_is_me(g.get("t2"), g.get("t2_from")):
-            return g, slot_team(g.get("t1"), g.get("t1_from"))
+        if R["could_be"](g.get("t1"), g.get("t1_from"), me):
+            return g, R["slot"](g.get("t2"), g.get("t2_from"))
+        if R["could_be"](g.get("t2"), g.get("t2_from"), me):
+            return g, R["slot"](g.get("t1"), g.get("t1_from"))
     return None, None
 
 
-def _bracket_where(bk, me, rnd):
+def _bracket_where(bk, me, rnd, scores=None):
     """Where I am in a bracket in round `rnd`: ('game', game, opp) · ('bye', next_round, None) · ('over', None, None)."""
     if not bk:
         return ("over", None, None)
-    game, opp = _bracket_game(bk, rnd, me)
+    game, opp = _bracket_game(bk, rnd, me, scores)
     if game:
         return ("game", game, opp)
-    mine = [g for g in bk if me in (g.get("t1"), g.get("t2"))]
-    if mine and min(g.get("r") or 0 for g in mine) > rnd:      # bye into a later round
-        return ("bye", min(g.get("r") or 0 for g in mine), None)
     for r2 in sorted({g.get("r") or 0 for g in bk if (g.get("r") or 0) > rnd}):
-        if _bracket_game(bk, r2, me)[0]:
+        if _bracket_game(bk, r2, me, scores)[0]:
             return ("bye", r2, None)
     return ("over", None, None)
 
@@ -6566,6 +6600,35 @@ async def get_playoff_tracker(req: UserRequest):
                                                   get_bracket(r["league_id"], "winners"),
                                                   get_matchups(r["league_id"], current_week),
                                                   get_bracket(r["league_id"], "losers")) for r in rows])
+    # past playoff weeks' matchups, to decide bracket games Sleeper hasn't processed yet
+    def past_weeks(r):
+        if r["phase"] != "PLAYOFFS":
+            return []
+        return [w for w in range(r["playoff_start"], current_week) if 1 <= w <= 18][-4:]
+    past = await asyncio.gather(*[asyncio.gather(*[get_matchups(r["league_id"], w) for w in past_weeks(r)]) for r in rows])
+
+    def round_scores(bk, st, start, by_week):
+        """{m: {roster_id: points}} for bracket games whose weeks are all finished."""
+        rtype = int(st.get("playoff_round_type") or 0)
+        rounds = max((g.get("r") or 0) for g in bk) if bk else 0
+        out = {}
+        for g in bk or []:
+            rr = g.get("r") or 1
+            if rtype == 2:
+                wks = [start + (rr - 1) * 2, start + (rr - 1) * 2 + 1]
+            elif rtype == 1 and rr == rounds:
+                wks = [start + rr - 1, start + rr]
+            else:
+                wks = [start + rr - 1]
+            if not all(w in by_week for w in wks):
+                continue
+            pts = {}
+            for w in wks:
+                for m in by_week[w] or []:
+                    pts[m.get("roster_id")] = pts.get(m.get("roster_id"), 0) + float(m.get("custom_points") or m.get("points") or 0)
+            out[g.get("m")] = pts
+        return out
+
     # this week's scores: actual points so far + live projection for what's left (same rules as Week Record)
     proj_array, stats_array, nfl_sched, clock = await asyncio.gather(
         get_projections(season, current_week), get_stats(season, current_week), get_schedule(season, current_week), get_game_clock())
@@ -6593,7 +6656,7 @@ async def get_playoff_tracker(req: UserRequest):
     G = {"game": [], "fight": [], "bye": [], "clinched": [], "out": []}
     # once a league's playoffs start it moves here: playoffs / consolation, each split game · bye · over
     B = {b: {"game": [], "bye": [], "over": []} for b in ("playoffs", "consolation")}
-    for r, (rosters, league_users, wb, matchups, lb) in zip(rows, extra):
+    for r, (rosters, league_users, wb, matchups, lb), pw in zip(rows, extra, past):
         lg = by_id.get(r["league_id"]) or {}
         st = lg.get("settings") or {}
         code = r["standing"]["code"]
@@ -6613,7 +6676,8 @@ async def get_playoff_tracker(req: UserRequest):
             bk = wb if in_winners else lb
             rounds = max((m.get("r") or 0) for m in bk) if bk else 1
             rnd = min(cur_round, rounds) if rtype == 1 else cur_round
-            where, g, opp = _bracket_where(bk, me, rnd) if (in_winners or code == "CONSOLATION") and cur_round != 99 else ("over", None, None)
+            scores = round_scores(bk, st, r["playoff_start"], dict(zip(past_weeks(r), pw)))
+            where, g, opp = _bracket_where(bk, me, rnd, scores) if (in_winners or code == "CONSOLATION") and cur_round != 99 else ("over", None, None)
             sect = B["playoffs" if in_winners else "consolation"]
             if where == "game":
                 try:
@@ -6634,7 +6698,10 @@ async def get_playoff_tracker(req: UserRequest):
                 item["line"] = f"{'Bye' if in_winners else 'Consolation bye'} this week — plays round {g} (Week {wk})"
                 sect["bye"].append(item)
             else:
-                if in_winners:
+                if in_winners and code == "ALIVE":           # lost a game Sleeper hasn't processed yet
+                    item["line"] = "Eliminated · Sleeper hasn’t updated the bracket yet"
+                    item["kind"] = 2
+                elif in_winners:
                     item["line"] = "🏆 Champion" if code == "CHAMPION" else item["status"]
                     item["kind"] = 0 if code == "CHAMPION" else 1 if code == "FINISHED" else 2
                 else:

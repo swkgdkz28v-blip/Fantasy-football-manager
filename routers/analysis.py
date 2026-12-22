@@ -160,7 +160,7 @@ async def get_injured_starters(req: UserRequest):
                 injured.append({"id": pid, "name": player_name(p), "position": p.get("position"), "team": p.get("team"), "status": p.get("injury_status")})
 
         if injured:
-            results.append({"league": league["name"], "team": my_team_name, "injured": injured})
+            results.append({"league_id": league["league_id"], "league": league["name"], "team": my_team_name, "injured": injured})
 
     return {"results": results}
 
@@ -195,7 +195,7 @@ async def get_questionable_starters(req: UserRequest):
                 questionable.append({"id": pid, "name": player_name(p), "position": p.get("position"), "team": p.get("team"), "status": p.get("injury_status")})
 
         if questionable:
-            results.append({"league": league["name"], "team": my_team_name, "questionable": questionable})
+            results.append({"league_id": league["league_id"], "league": league["name"], "team": my_team_name, "questionable": questionable})
 
     return {"results": results}
 
@@ -230,7 +230,7 @@ async def get_starters_on_bye(req: UserRequest):
                 on_bye.append({"id": pid, "name": player_name(p), "position": p.get("position"), "team": p.get("team")})
 
         if on_bye:
-            results.append({"league": league["name"], "team": my_team_name, "on_bye": on_bye})
+            results.append({"league_id": league["league_id"], "league": league["name"], "team": my_team_name, "on_bye": on_bye})
 
     return {"week": week, "bye_teams": sorted(byes), "results": results}
 
@@ -256,7 +256,7 @@ async def get_open_starter_spots(req: UserRequest):
         starters = my_matchup.get("starters", []) if my_matchup else my_roster.get("starters", [])
         open_spots = [i for i, pid in enumerate(starters) if not pid or pid == "0"]
         if open_spots:
-            results.append({"league": league["name"], "team": my_team_name, "open_slots": len(open_spots)})
+            results.append({"league_id": league["league_id"], "league": league["name"], "team": my_team_name, "open_slots": len(open_spots)})
 
     return {"results": results}
 
@@ -318,7 +318,7 @@ async def get_zero_projection_starters(req: UserRequest):
                 "team": team or "FA", "status": reason, "injury_status": p.get("injury_status"),
             })
         if flagged:
-            results.append({"league": league["name"], "team": my_team_name, "zero_starters": flagged})
+            results.append({"league_id": league["league_id"], "league": league["name"], "team": my_team_name, "zero_starters": flagged})
 
     return {"week": week, "results": results}
 
@@ -396,7 +396,7 @@ async def get_superflex_non_qb(req: UserRequest):
             else:
                 verdict, level = "No usable QB on bench or waivers", "ok"
             items.append({**f, "verdict": verdict, "level": level, "gain": gain})
-        results.append({"order": order, "league": lg["name"], "team": name, "flagged": items,
+        results.append({"order": order, "league_id": lg["league_id"], "league": lg["name"], "team": name, "flagged": items,
                         "bench_qbs": bench_qbs[:3], "fa_qbs": fa,
                         "fix": any(x["level"] == "fix" for x in items)})
     return {"week": week,
@@ -1213,9 +1213,9 @@ async def get_optimal_lineup(req: UserRequest):
         fa_gain = round(sum(x["gain"] for x in fa_upgrades), 1)
 
         if (gain < 0.5 or not moves) and not fa_upgrades:
-            optimal_leagues.append({"league": league["name"], "team": my_team_name, "pts": current_pts})
+            optimal_leagues.append({"league_id": league["league_id"], "league": league["name"], "team": my_team_name, "pts": current_pts})
         else:
-            results.append({
+            results.append({"league_id": league["league_id"],
                 "league": league["name"], "team": my_team_name,
                 "optimal_pts": optimal_pts, "current_pts": current_pts, "gain": gain,
                 "lineup": [{"slot": s["slot"], "player": s["optimal"], "locked": s["locked"]} for s in lineup],
@@ -6107,7 +6107,7 @@ async def get_weather_watch(req: WeatherWatchRequest):
         bench = [str(x) for x in (my.get("players") or []) if str(x) not in set(starters) and str(x) not in reserve]
         tname = _team_name(my, league_users, user.get("display_name", ""))
         used = set()
-        lrow = {"order": len(by_league), "league": lg["name"], "team": tname, "swaps": [], "keep": []}
+        lrow = {"order": len(by_league), "league_id": lg["league_id"], "league": lg["name"], "team": tname, "swaps": [], "keep": []}
         by_league.append(lrow)
         for i, pid in enumerate(starters):
             if not pid or pid == "0" or i >= len(slots):

@@ -323,7 +323,7 @@ function WeekRecordView({ data }) {
         e('div', { style: { fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.league),
         e('div', { style: { fontSize: 11, color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
           r.bracket === 'playoff' ? e('span', { style: { color: 'var(--accent)', fontWeight: 700 } }, '🏆 ') : r.bracket === 'consolation' ? e('span', { style: { color: 'var(--text3)' } }, 'consolation · ') : null,
-          `${r.team ? r.team + ' · ' : ''}vs ${r.opp_name}`)),
+          `${r.team ? `${r.team}${r.my_record ? ` (${r.my_record})` : ''} · ` : ''}vs ${r.opp_name}${r.opp_record ? ` (${r.opp_record})` : ''}`)),
       e('div', { style: { textAlign: 'center', minWidth: 78 } },
         e('div', { style: { fontSize: 11, color: col(r.proj_win) } }, `${r.my_proj.toFixed(1)}–${r.opp_proj.toFixed(1)}`),
         e('div', { style: { fontSize: 9, color: 'var(--text3)' } }, `proj ${r.win_prob}%`)),

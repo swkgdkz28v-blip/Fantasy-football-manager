@@ -4782,6 +4782,9 @@ def _bracket_status(bracket, roster_id):
     placed = next((m for m in mine if m.get("p") and m.get("w") is not None), None)   # placement game decided
     last = max(mine, key=lambda m: m.get("r") or 0)
     out = {"round": last.get("r"), "rounds": rounds, "alive": not lost, "eliminated_round": lost[0].get("r") if lost else None, "place": None}
+    # won my latest game but Sleeper hasn't put me into the next round's row yet → I'm in the next round
+    if not lost and last.get("w") == roster_id and not last.get("p") and (last.get("r") or 0) < rounds:
+        out["round"] = (last.get("r") or 0) + 1
     if placed:
         out["place"] = placed["p"] if placed["w"] == roster_id else placed["p"] + 1
         out["alive"] = False
@@ -6335,6 +6338,34 @@ async def get_weather_impact(req: WeatherImpactRequest):
 
 # ── PLAYOFF TRACKER (replaces Playoff Calendar) ──────────────────────────────
 
+def _bracket_game(wb, rnd, me):
+    """The bracket game I'm in for round `rnd`. Sleeper fills a round's teams only after the previous round is
+    processed (usually Tuesday), so also follow t1_from/t2_from ({'w': m} = winner of game m) when I'm in game m
+    and it isn't decided against me yet. Returns (game, opponent roster id or None)."""
+    by_m = {g.get("m"): g for g in wb or []}
+
+    def slot_is_me(team, frm):
+        if team is not None:
+            return team == me
+        src = by_m.get((frm or {}).get("w"))
+        return bool(src and me in (src.get("t1"), src.get("t2")) and src.get("w") in (None, me))
+
+    def slot_team(team, frm):
+        if team is not None:
+            return team
+        src = by_m.get((frm or {}).get("w"))
+        return src.get("w") if src else None
+
+    for g in wb or []:
+        if g.get("r") != rnd:
+            continue
+        if slot_is_me(g.get("t1"), g.get("t1_from")):
+            return g, slot_team(g.get("t2"), g.get("t2_from"))
+        if slot_is_me(g.get("t2"), g.get("t2_from")):
+            return g, slot_team(g.get("t1"), g.get("t1_from"))
+    return None, None
+
+
 @router.post("/analysis/playoff-tracker")
 async def get_playoff_tracker(req: UserRequest):
     """Every league in five groups, in this order:
@@ -6423,13 +6454,13 @@ async def get_playoff_tracker(req: UserRequest):
             rtype = int(st.get("playoff_round_type") or 0)
             idx = current_week - r["playoff_start"]
             cur_round = idx // 2 + 1 if rtype == 2 else idx + 1
-            game = next((m for m in wb or [] if m.get("r") == cur_round and me in (m.get("t1"), m.get("t2"))), None)
             rounds = max((m.get("r") or 0) for m in wb) if wb else 1
-            if rtype == 1 and cur_round > rounds:          # second week of a two-week final
-                game = next((m for m in wb or [] if m.get("r") == rounds and me in (m.get("t1"), m.get("t2"))), None)
-            if game:
-                opp = game.get("t2") if game.get("t1") == me else game.get("t1")
-                item["line"] = f"{item['status'].replace('Alive — ', '')} vs {tname.get(opp, 'TBD') if opp else 'TBD'}"
+            game, opp = _bracket_game(wb, min(cur_round, rounds) if rtype == 1 else cur_round, me)
+            wg = item.get("week_game")
+            if game or (wg and not wb):                     # a bracket game (or, with no bracket data, a matchup this week)
+                opp_name = tname.get(opp) if opp else (wg or {}).get("opp") or "TBD"
+                rnd_name = item["status"].replace("Alive — ", "")
+                item["line"] = f"{rnd_name} vs {opp_name}"
                 G["game"].append(item)
             else:
                 nxt = cur_round + 1

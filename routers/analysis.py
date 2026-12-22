@@ -605,6 +605,13 @@ def _game_state_fn(week, week_completed, schedule, clock, stats_map, players_db)
     return state, clock
 
 
+def _rec(roster):
+    """'9-5' (or '9-5-1') from a Sleeper roster's season record."""
+    st = (roster or {}).get("settings") or {}
+    w, l, t = st.get("wins", 0), st.get("losses", 0), st.get("ties", 0)
+    return f"{w}-{l}" + (f"-{t}" if t else "")
+
+
 @router.post("/analysis/week-record")
 async def get_week_record(req: WeekRequest):
     """Projected record (pre-game projections, frozen) plus a live 'expected' record where players who
@@ -744,6 +751,7 @@ async def get_week_record(req: WeekRequest):
             "status": status, "my_left": me["pre"] + me["live"], "opp_left": opp["pre"] + opp["live"],
             "my_actual": my_actual, "opp_actual": opp_actual, "actual_won": actual_won, "actual_tied": actual_tied,
             "surprise": surprise, "bracket": bracket,
+            "my_record": _rec(my_roster), "opp_record": _rec(opp_roster),
         })
 
     proj_w = sum(1 for r in results if r["proj_win"]); exp_w = sum(1 for r in results if r["exp_win"])

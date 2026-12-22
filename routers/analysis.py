@@ -657,6 +657,18 @@ async def get_week_record(req: WeekRequest):
         opp_matchup = next((m for m in matchups if m.get("matchup_id") == my_matchup["matchup_id"] and m["roster_id"] != my_roster["roster_id"]), None)
         if not opp_matchup:
             continue
+        # which kind of game: regular season, playoff (winners bracket) or consolation (anything else in the playoff weeks)
+        lst = league.get("settings") or {}
+        pws = int(lst.get("playoff_week_start") or 0)
+        bracket = "regular"
+        if pws and week >= pws:
+            rtype = int(lst.get("playoff_round_type") or 0)
+            rnd = (week - pws) // 2 + 1 if rtype == 2 else week - pws + 1
+            wb = await get_bracket(league["league_id"], "winners")
+            mine = my_roster["roster_id"]
+            rounds_w = max((m.get("r") or 0) for m in wb) if wb else 0
+            in_w = any(m.get("r") == min(rnd, rounds_w) and mine in (m.get("t1"), m.get("t2")) for m in wb or [])
+            bracket = "playoff" if in_w else "consolation"
 
         user_lookup = {u["user_id"]: u for u in league_users}
         roster_lookup = {r["roster_id"]: r for r in rosters}
@@ -731,7 +743,7 @@ async def get_week_record(req: WeekRequest):
             "my_players": me["players"], "opp_players": opp["players"],
             "status": status, "my_left": me["pre"] + me["live"], "opp_left": opp["pre"] + opp["live"],
             "my_actual": my_actual, "opp_actual": opp_actual, "actual_won": actual_won, "actual_tied": actual_tied,
-            "surprise": surprise,
+            "surprise": surprise, "bracket": bracket,
         })
 
     proj_w = sum(1 for r in results if r["proj_win"]); exp_w = sum(1 for r in results if r["exp_win"])
@@ -746,6 +758,9 @@ async def get_week_record(req: WeekRequest):
             "finals": len(finals), "live": sum(1 for r in results if r["status"] == "LIVE"),
             "flipped_up": sum(1 for r in results if r["flipped"] and r["exp_win"]),
             "flipped_down": sum(1 for r in results if r["flipped"] and not r["exp_win"]),
+            "playoff": sum(1 for r in results if r["bracket"] == "playoff"),
+            "consolation": sum(1 for r in results if r["bracket"] == "consolation"),
+            "regular": sum(1 for r in results if r["bracket"] == "regular"),
         },
         "results": results,
     }

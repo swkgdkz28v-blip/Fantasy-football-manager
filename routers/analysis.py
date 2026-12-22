@@ -2855,6 +2855,169 @@ async def get_waiver_watch(req: UserRequest):
     }
 
 
+# ── WAIVERS: top available, last waiver results, next waiver run ─────────────
+# Sleeper's public API can't see claims you've put in that haven't run yet (they're private),
+# so the app tracks "Claimed" marks on the device and this endpoint reports how claims came out once they run.
+
+def _waiver_next_run(st, waiver_txs, now):
+    """Next waiver run for a league: from when its claims actually processed (observed), else from settings.
+    Settings reading: waiver_day_of_week counts from Monday = 0, weekly runs at ~00:00 Pacific; daily leagues run nightly."""
+    from zoneinfo import ZoneInfo
+    pt = ZoneInfo("America/Los_Angeles")
+    daily = bool(st.get("daily_waivers"))
+    step = timedelta(days=1 if daily else 7)
+    stamps = sorted(t["status_updated"] for t in waiver_txs if t.get("status_updated"))
+    if stamps:
+        last = datetime.fromtimestamp(stamps[-1] / 1000, tz=timezone.utc)
+        nxt = last
+        while nxt <= now:
+            nxt += step
+        return nxt, last, "observed", daily
+    local = now.astimezone(pt)
+    hour = 0
+    if daily:
+        nxt = local.replace(hour=hour, minute=0, second=0, microsecond=0)
+        if nxt <= local:
+            nxt += timedelta(days=1)
+        return nxt.astimezone(timezone.utc), None, "settings", daily
+    wd = st.get("waiver_day_of_week")
+    if not isinstance(wd, int) or not 0 <= wd <= 6:
+        return None, None, "unknown", daily
+    nxt = local.replace(hour=hour, minute=0, second=0, microsecond=0) + timedelta(days=(wd - local.weekday()) % 7)
+    if nxt <= local:
+        nxt += timedelta(days=7)
+    return nxt.astimezone(timezone.utc), None, "settings", daily
+
+
+@router.post("/analysis/waivers")
+async def get_waivers(req: UserRequest):
+    """Per league, in Sleeper's order: the next waiver run, FAAB left or priority, how your last claims
+    came out, and the best available players (league-scored) with who they'd replace."""
+    user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
+    user_id = user["user_id"]
+    week = req.week or current_week
+    weeks_completed = max(0, min(week - 1, current_week - 1))
+    now = datetime.now(timezone.utc)
+    MIN_GAIN, TOP_N = 1.0, 5
+
+    proj_array, weekly_by_player, trending_add = await asyncio.gather(
+        get_projections(season, week), _weekly_stats_by_player(season, weeks_completed), get_trending("add", 24, 100))
+    trend_add = {str(t.get("player_id")): t.get("count", 0) for t in trending_add}
+    proj_ids = {str(e.get("player_id")) for e in proj_array if e.get("player_id")}
+    candidates = [pid for pid, p in players_db.items()
+                  if p.get("position") in ALL_POS_SET and p.get("team") and (pid in weekly_by_player or pid in proj_ids)]
+    tx_weeks = sorted({w for w in (week, week - 1) if w >= 1})
+
+    async def one(order, league):
+        lid = league["league_id"]
+        st = league.get("settings") or {}
+        ss = league.get("scoring_settings") or {}
+        rosters, league_users, matchups, *txw = await asyncio.gather(
+            get_rosters(lid), get_league_users(lid), get_matchups(lid, week), *[get_transactions(lid, w) for w in tx_weeks])
+        my = next((r for r in rosters if r.get("owner_id") == user_id), None)
+        if not my:
+            return None
+        rid = my["roster_id"]
+        me_u = next((u for u in league_users if u["user_id"] == user_id), None)
+        tname = (me_u or {}).get("metadata", {}).get("team_name") or user.get("display_name", "")
+        txs = [t for lst in txw for t in (lst or [])]
+        wtx = [t for t in txs if t.get("type") == "waiver" and t.get("status") in ("complete", "failed")]
+
+        # schedule + standing in line
+        nxt, last, basis, daily = _waiver_next_run(st, wtx, now)
+        faab = st.get("waiver_type") == 2
+        ms = my.get("settings") or {}
+        waiver = {"type": "FAAB" if faab else "Priority", "daily": daily, "basis": basis,
+                  "next_run": nxt.isoformat() if nxt else None, "last_run": last.isoformat() if last else None,
+                  "faab_left": (st.get("waiver_budget") or 0) - (ms.get("waiver_budget_used") or 0) if faab else None,
+                  "faab_budget": st.get("waiver_budget") if faab else None,
+                  "priority": ms.get("waiver_position"), "teams": len(rosters), "clear_days": st.get("waiver_clear_days")}
+
+        # my claims that have run (this week + last), newest first
+        pname = lambda pid: player_name(players_db.get(str(pid)) or {}) or str(pid)
+        results = []
+        for t in sorted(wtx, key=lambda t: -(t.get("status_updated") or 0)):
+            if rid not in (t.get("roster_ids") or []) and t.get("creator") != user_id:
+                continue
+            adds = [str(p) for p, r in (t.get("adds") or {}).items() if r == rid] or [str(p) for p in (t.get("adds") or {})]
+            drops = [str(p) for p, r in (t.get("drops") or {}).items() if r == rid]
+            results.append({"status": t.get("status"), "at": t.get("status_updated"),
+                            "adds": [{"id": p, "name": pname(p), "position": (players_db.get(p) or {}).get("position")} for p in adds],
+                            "drops": [{"id": p, "name": pname(p)} for p in drops],
+                            "bid": (t.get("settings") or {}).get("waiver_bid"), "note": (t.get("metadata") or {}).get("notes")})
+
+        # who's on waivers: dropped within the league's clear days
+        clear_ms = (st.get("waiver_clear_days") or 0) * 86400000
+        dropped_at = {}
+        for t in txs:
+            if t.get("status") == "complete":
+                for p in (t.get("drops") or {}):
+                    dropped_at[str(p)] = max(dropped_at.get(str(p), 0), t.get("status_updated") or 0)
+        on_waivers = {p for p, ts in dropped_at.items() if clear_ms and now.timestamp() * 1000 - ts < clear_ms}
+
+        # best available, league-scored
+        proj_map = build_proj_map(proj_array, ss)
+        starter_slots = [x for x in league.get("roster_positions", []) if x not in ("BN", "IR", "TAXI")]
+        mm = next((m for m in matchups if m.get("roster_id") == rid), None)
+        starters = [str(x) for x in ((mm or my).get("starters") or [])]
+        rostered = {str(p) for r in rosters for p in (r.get("players") or [])}
+        held = {str(p) for p in (my.get("taxi") or []) + (my.get("reserve") or [])}
+        positions = league_positions(league)
+
+        def line(pid):
+            pl = players_db.get(pid) or {}
+            avg, sd, gp, wk = _season_line(weekly_by_player.get(pid), ss)
+            proj = round(proj_map.get(pid, 0), 1)
+            recent = _recent_avg(wk)
+            value = round(max(avg, recent) if gp > 0 else proj, 1)
+            floor = min(proj, avg) if gp > 0 else proj
+            return {"id": pid, "name": player_name(pl), "position": pl.get("position", "UNK"), "team": pl.get("team") or "FA",
+                    "injury_status": pl.get("injury_status"), "proj": proj, "avg": avg, "recent": recent, "gp": gp,
+                    "value": value, "floor": round(floor, 1)}
+        slot_starters = [(slot, line(starters[i]) if i < len(starters) and starters[i] not in ("0", "") and starters[i] in players_db else None)
+                         for i, slot in enumerate(starter_slots)]
+        bench = [line(str(p)) for p in (my.get("players") or []) if str(p) not in starters and str(p) not in held]
+        bench = [b for b in bench if b["name"]]
+
+        avail = []
+        for pid in candidates:
+            if pid in rostered:
+                continue
+            fa = line(pid)
+            if fa["position"] not in positions or fa["value"] <= 0:
+                continue
+            if (fa["injury_status"] or "").lower() in ("out", "ir", "pup", "sus"):
+                continue
+            opts = [((s["floor"] if s else -1.0), slot, s) for slot, s in slot_starters if eligible_for(fa, slot)]
+            w = min(opts, key=lambda t: t[0]) if opts else None
+            gain = round(fa["value"] - max(w[0], 0), 1) if w else 0.0
+            pool = [b for b in bench if b["position"] == fa["position"]] or bench
+            drop = min(pool, key=lambda b: (b["floor"], b["avg"])) if pool else None
+            avail.append({**fa, "gain": gain, "upgrade": gain >= MIN_GAIN,
+                          "replaces": {"slot": w[1], "name": w[2]["name"] if w and w[2] else None} if w else None,
+                          "drop": {"name": drop["name"], "position": drop["position"], "value": max(drop["avg"], drop["proj"])} if drop else None,
+                          "on_waivers": pid in on_waivers, "trending": trend_add.get(pid, 0)})
+        avail.sort(key=lambda a: (-a["upgrade"], -a["gain"] if a["upgrade"] else -a["value"]))
+        top = avail[:TOP_N]
+        return {"order": order, "league_id": lid, "league": league["name"], "team": tname, "waiver": waiver,
+                "results": results[:6], "available": top, "upgrades": sum(1 for a in avail if a["upgrade"])}
+
+    rows = [r for r in await asyncio.gather(*[one(i, lg) for i, lg in enumerate(leagues)]) if r]
+    rows.sort(key=lambda r: r["order"])
+    allres = [x for r in rows for x in r["results"]]
+    soon = sorted([r for r in rows if r["waiver"]["next_run"]], key=lambda r: r["waiver"]["next_run"])
+    return {
+        "week": week, "now": now.isoformat(),
+        "summary": {"leagues": len(rows), "with_upgrades": sum(1 for r in rows if r["upgrades"]),
+                    "won": sum(1 for x in allres if x["status"] == "complete"), "failed": sum(1 for x in allres if x["status"] == "failed"),
+                    "next_run": soon[0]["waiver"]["next_run"] if soon else None, "next_league": soon[0]["league"] if soon else None},
+        "results": rows,
+        "note": "Value = best of season average and last-2-week average (league-scored); projection for players with no games. "
+                "Upgrade = beats the weakest starter he could replace by 1+ pt. Claims you've put in can't be read from Sleeper until waivers run; "
+                "mark them Claimed here. Next run comes from when this league's claims last processed, or its settings if none have.",
+    }
+
+
 # ── PLAYOFF ODDS ──────────────────────────────────────────────────────────────
 
 def _byes_for(spots):

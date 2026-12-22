@@ -270,6 +270,96 @@ function MyPlayersView({ data }) {
         p.leagues.map((l, i) => lineRow(i, l.league, `${ROLE[l.role][0]}${l.slot ? ` · ${l.slot}` : ''}`, ROLE[l.role][1]))))));
 }
 
+// ── WAIVERS VIEW ─────────────────────────────────────────────────────────────
+// Sleeper can't show claims you've put in until waivers run, so "Claimed" marks are kept on this device.
+// A mark clears itself once that claim shows up in the league's waiver results (won or failed), or after 10 days.
+function useClaims() {
+  const key = `claims.${(store.get('username', '') || 'me').toLowerCase()}`;
+  const fresh = () => { const all = store.get(key, {}), cut = Date.now() - 10 * 86400000, out = {};
+    for (const [lid, m] of Object.entries(all || {})) { const k = Object.fromEntries(Object.entries(m || {}).filter(([, ts]) => ts > cut)); if (Object.keys(k).length) out[lid] = k; }
+    return out; };
+  const [c, setC] = useState(fresh);
+  const save = n => { setC(n); store.set(key, n); };
+  return {
+    has: (lid, pid) => !!(c[lid] && c[lid][pid]), count: lid => Object.keys(c[lid] || {}).length,
+    total: () => Object.values(c).reduce((t, m) => t + Object.keys(m).length, 0),
+    toggle: (lid, pid) => { const n = { ...c, [lid]: { ...(c[lid] || {}) } }; n[lid][pid] ? delete n[lid][pid] : (n[lid][pid] = Date.now()); save(n); },
+    // drop marks whose claim has now run (shows up in results after the mark was made)
+    settle: rows => { let changed = false; const n = { ...c };
+      for (const r of rows) { const m = n[r.league_id]; if (!m) continue;
+        for (const x of r.results || []) for (const a of x.adds || []) if (m[a.id] && x.at > m[a.id]) { n[r.league_id] = { ...n[r.league_id] }; delete n[r.league_id][a.id]; changed = true; } }
+      if (changed) save(n); },
+  };
+}
+const whenRun = iso => { if (!iso) return null; const d = new Date(iso), h = (d - Date.now()) / 3600000;
+  const rel = h < 0 ? 'now' : h < 1 ? `in ${Math.max(1, Math.round(h * 60))}m` : h < 36 ? `in ${Math.round(h)}h` : `in ${Math.round(h / 24)}d`;
+  return `${d.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })} (${rel})`; };
+function WaiversView({ data }) {
+  const C = useClaims();
+  const [view, setView] = useState(() => store.get('waivers.view', 'all'));
+  useEffect(() => { if (data?.results) C.settle(data.results); }, [data]);
+  if (!data) return null;
+  const sm = data.summary || {}, rows = data.results || [];
+  const setV = v => { setView(v); store.set('waivers.view', v); };
+  const needs = r => r.upgrades > 0 && !C.count(r.league_id), claimed = r => C.count(r.league_id) > 0;
+  const active = rows.filter(r => r.upgrades > 0 || claimed(r) || r.results.length);
+  const quiet = rows.filter(r => !active.includes(r));
+  const shown = active.filter(r => view === 'all' || (view === 'needs' ? needs(r) : claimed(r)));
+  const chip = (v, label, n) => e('button', { key: v, onClick: () => setV(v), style: { flex: 1, padding: '6px 4px', fontSize: 12, fontWeight: 700, borderRadius: 8, whiteSpace: 'nowrap',
+    border: `1px solid ${view === v ? 'var(--accent)' : 'var(--border)'}`, background: view === v ? 'var(--surface2)' : 'transparent', color: view === v ? 'var(--text)' : 'var(--text3)' } }, `${label} ${n}`);
+  const card = r => { const w = r.waiver;
+    return e(Card, { key: r.league_id, borderColor: needs(r) ? 'var(--accent3)' : claimed(r) ? 'var(--accent)' : undefined },
+      e('div', { className: 'card-header' },
+        e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+        e('div', { style: { textAlign: 'right', flexShrink: 0 } },
+          e('div', { style: { fontSize: 13, fontWeight: 800, color: 'var(--accent4)' } }, w.type === 'FAAB' ? `$${w.faab_left} of $${w.faab_budget}` : `Priority #${w.priority ?? '?'}`),
+          e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, w.type === 'FAAB' ? 'FAAB left' : `of ${w.teams}${w.daily ? ' · daily' : ''}`))),
+      e('div', { style: { fontSize: 12, fontWeight: 700, color: 'var(--text2)', marginBottom: 8 } },
+        w.next_run ? `⏰ Next waivers: ${whenRun(w.next_run)}${w.basis === 'settings' ? ' · est.' : ''}${w.daily ? ' · daily' : ''}` : '⏰ Next waivers: unknown'),
+      // how claims came out
+      r.results.length > 0 && e('div', { style: { marginBottom: 8 } },
+        e('div', { style: { fontSize: 10, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--text3)', marginBottom: 4 } },
+          `Last waivers${w.last_run ? ` · ${new Date(w.last_run).toLocaleDateString([], { weekday: 'short', month: 'numeric', day: 'numeric' })}` : ''}`),
+        r.results.map((x, i) => e('div', { key: i, style: { fontSize: 12, padding: '4px 0', color: x.status === 'complete' ? 'var(--accent)' : 'var(--accent2)' } },
+          `${x.status === 'complete' ? '✅ Won' : '❌ Failed'} ${x.adds.map(a => a.name).join(', ')}${x.bid != null && w.type === 'FAAB' ? ` · $${x.bid}` : ''}`,
+          x.drops.length > 0 && e('span', { style: { color: 'var(--text3)' } }, ` · dropped ${x.drops.map(d => d.name).join(', ')}`),
+          x.note && e('span', { style: { color: 'var(--text3)' } }, ` · ${x.note}`)))),
+      // best available
+      e('div', { style: { fontSize: 10, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--accent3)', marginBottom: 4 } }, '🆓 Top available'),
+      r.available.map(a => { const on = C.has(r.league_id, a.id);
+        return e('div', { key: a.id, style: { padding: '8px 0', borderTop: '1px solid var(--border)' } },
+          e('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+            e(PosBadge, { pos: a.position }),
+            e('div', { style: { flex: 1, minWidth: 0 } },
+              e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, a.name,
+                e('span', { style: { fontSize: 11, fontWeight: 400, color: 'var(--text3)' } }, ` ${a.team}`)),
+              e('div', { style: { fontSize: 11, color: 'var(--text3)' } },
+                `${a.value} pts/g${a.gp ? ` · ${a.gp} gp` : ' · proj'}`,
+                a.on_waivers && e('span', { style: { color: 'var(--accent3)' } }, ' · ⏳ on waivers'),
+                a.trending > 0 && e('span', { style: { color: 'var(--accent2)' } }, ` · 🔥 ${a.trending} adds`))),
+            e('button', { onClick: () => C.toggle(r.league_id, a.id), style: { padding: '6px 10px', fontSize: 12, fontWeight: 800, borderRadius: 8, whiteSpace: 'nowrap',
+              border: `1px solid ${on ? 'var(--accent)' : 'var(--border)'}`, background: on ? 'rgba(0,229,160,0.12)' : 'transparent', color: on ? 'var(--accent)' : 'var(--text2)' } },
+              on ? '✓ Claimed' : '+ Claim')),
+          a.upgrade && a.replaces && e('div', { style: { fontSize: 11, color: 'var(--accent)', marginTop: 3, paddingLeft: 2 } },
+            `+${a.gain} over ${a.replaces.name || 'empty'} (${a.replaces.slot})${a.drop ? ` · drop ${a.drop.name}?` : ''}`)); }),
+      !r.available.length && e('div', { style: { fontSize: 12, color: 'var(--text3)' } }, 'No useful free agents found.')); };
+  return e('div', null,
+    e('div', { className: 'stat-row' },
+      e(StatTile, { value: sm.next_run ? new Date(sm.next_run).toLocaleString([], { weekday: 'short', hour: 'numeric' }) : '—', label: 'Next Waivers', color: 'var(--accent4)' }),
+      e(StatTile, { value: sm.with_upgrades ?? 0, label: 'Leagues w/ Upgrades', color: 'var(--accent3)' }),
+      e(StatTile, { value: C.total(), label: 'Claims Marked', color: 'var(--accent)' }),
+      e(StatTile, { value: `${sm.won ?? 0}/${sm.failed ?? 0}`, label: 'Last Run Won/Failed', color: 'var(--text)' })),
+    sm.next_league && e('div', { style: { fontSize: 11, color: 'var(--text3)', margin: '0 0 8px' } }, `Soonest: ${sm.next_league} · ${whenRun(sm.next_run)}`),
+    e('div', { style: { display: 'flex', gap: 6, margin: '0 0 10px' } },
+      chip('all', 'All', active.length), chip('needs', 'Needs claim', active.filter(needs).length), chip('claimed', '✓ Claimed', active.filter(claimed).length)),
+    shown.map(card),
+    !shown.length && e('div', { style: { fontSize: 12, color: 'var(--text3)', margin: '8px 0' } }, view === 'all' ? 'No leagues with a useful pickup.' : 'Nothing here.'),
+    quiet.length > 0 && view === 'all' && e('details', { className: 'card', style: { borderLeft: '3px solid var(--border)' } },
+      e('summary', { style: { cursor: 'pointer', fontSize: 13, fontWeight: 700, color: 'var(--text2)' } }, `No upgrades available (${quiet.length})`),
+      e('div', { style: { marginTop: 8 } }, quiet.map(card))),
+    data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note));
+}
+
 // ── ROSTER TAB LIST ──────────────────────────────────────────────────────
 FF.tab({ id: 'roster', label: 'Roster', icon: '🧩', groups: [
   { label: 'Roster health', features: [
@@ -279,6 +369,8 @@ FF.tab({ id: 'roster', label: 'Roster', icon: '🧩', groups: [
       endpoint: '/alerts/ir-eligible', view: IrEligibleView, badge: d => d.summary && cnt(d.summary.eligible_players, 'orange') },
     { id: 'position-needs', title: 'Position Needs', sub: 'Where each roster is short', icon: '📍', tint: 'orange',
       endpoint: '/analysis/position-needs', view: PositionNeedsView },
+    { id: 'waivers', title: 'Waivers', sub: 'Next run, top available, claim results', icon: '🧲', tint: 'purple',
+      endpoint: '/analysis/waivers', view: WaiversView, badge: d => d.summary && cnt(d.summary.with_upgrades, 'orange') },
     { id: 'bye-planner', title: 'Bye Planner', sub: 'Weeks you can’t field a lineup', icon: '🗓️', tint: 'green',
       endpoint: '/analysis/bye-planner', view: ByePlannerView, badge: d => d.summary && cnt(d.summary.leagues_with_holes, 'red') },
   ]},

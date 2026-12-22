@@ -6499,6 +6499,35 @@ async def get_weather_impact(req: WeatherImpactRequest):
 
 # ── PLAYOFF TRACKER (replaces Playoff Calendar) ──────────────────────────────
 
+def _bracket_fill(bk):
+    """Some Sleeper brackets leave out t1_from/t2_from on later rounds (e.g. round 2 lists only the bye team).
+    Fill the gaps with Sleeper's standard layout: open slots in round r (by game number) take the winners of
+    round r-1's games in reverse game order (game 3 ← winner of game 2, game 4 ← winner of game 1), and an empty
+    placement game takes the losers of round r-1 in order."""
+    if not bk:
+        return bk
+    games = [dict(g) for g in bk]
+    used_w = {(g.get(f) or {}).get("w") for g in games for f in ("t1_from", "t2_from")} - {None}
+    used_l = {(g.get(f) or {}).get("l") for g in games for f in ("t1_from", "t2_from")} - {None}
+    rounds = sorted({g.get("r") or 0 for g in games})
+    for r in rounds[1:]:
+        prev = sorted([g for g in games if g.get("r") == r - 1 and not g.get("p")], key=lambda g: g.get("m"))
+        here = sorted([g for g in games if g.get("r") == r], key=lambda g: g.get("m"))
+        open_main = [(g, f) for g in here if not g.get("p") for f in ("t1", "t2")
+                     if g.get(f) is None and not g.get(f + "_from")]
+        feeders = [g["m"] for g in reversed(prev) if g["m"] not in used_w]
+        if open_main and len(open_main) == len(feeders):
+            for (g, f), m in zip(open_main, feeders):
+                g[f + "_from"] = {"w": m}; used_w.add(m)
+        open_place = [(g, f) for g in here if g.get("p") for f in ("t1", "t2")
+                      if g.get(f) is None and not g.get(f + "_from")]
+        losers = [g["m"] for g in prev if g["m"] not in used_l]
+        if open_place and len(open_place) == len(losers):
+            for (g, f), m in zip(open_place, losers):
+                g[f + "_from"] = {"l": m}; used_l.add(m)
+    return games
+
+
 def _bracket_resolver(bk, scores=None):
     """Follow a Sleeper bracket through t1_from/t2_from ({'w': m} winner of game m, {'l': m} loser of m), any depth.
     Sleeper fills a round's teams and results only after it processes the round (often a day or more late), so a
@@ -6558,6 +6587,7 @@ def _bracket_resolver(bk, scores=None):
 def _bracket_game(wb, rnd, me, scores=None):
     """The bracket game I'm in for round `rnd` (following unfilled slots through earlier rounds).
     Returns (game, opponent roster id or None)."""
+    wb = _bracket_fill(wb)
     R = _bracket_resolver(wb, scores)
     for g in wb or []:
         if g.get("r") != rnd:
@@ -6573,6 +6603,7 @@ def _bracket_where(bk, me, rnd, scores=None):
     """Where I am in a bracket in round `rnd`: ('game', game, opp) · ('bye', next_round, None) · ('over', None, None)."""
     if not bk:
         return ("over", None, None)
+    bk = _bracket_fill(bk)
     game, opp = _bracket_game(bk, rnd, me, scores)
     if game:
         return ("game", game, opp)

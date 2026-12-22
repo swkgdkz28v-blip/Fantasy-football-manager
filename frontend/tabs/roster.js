@@ -334,7 +334,7 @@ function WaiversView({ data }) {
               e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, a.name,
                 e('span', { style: { fontSize: 11, fontWeight: 400, color: 'var(--text3)' } }, ` ${a.team}`)),
               e('div', { style: { fontSize: 11, color: 'var(--text3)' } },
-                `${a.value} pts/g${a.gp ? ` · ${a.gp} gp` : ' · proj'}`,
+                `${a.value} proj wk ${data.week}${a.gp ? ` · ${a.avg} avg` : ''}`,
                 a.on_waivers && e('span', { style: { color: 'var(--accent3)' } }, ' · ⏳ on waivers'),
                 a.trending > 0 && e('span', { style: { color: 'var(--accent2)' } }, ` · 🔥 ${a.trending} adds`))),
             e('button', { onClick: () => C.toggle(r.league_id, a.id), style: { padding: '6px 10px', fontSize: 12, fontWeight: 800, borderRadius: 8, whiteSpace: 'nowrap',

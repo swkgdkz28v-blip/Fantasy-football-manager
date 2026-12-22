@@ -2969,11 +2969,9 @@ async def get_waivers(req: UserRequest):
             avg, sd, gp, wk = _season_line(weekly_by_player.get(pid), ss)
             proj = round(proj_map.get(pid, 0), 1)
             recent = _recent_avg(wk)
-            value = round(max(avg, recent) if gp > 0 else proj, 1)
-            floor = min(proj, avg) if gp > 0 else proj
             return {"id": pid, "name": player_name(pl), "position": pl.get("position", "UNK"), "team": pl.get("team") or "FA",
                     "injury_status": pl.get("injury_status"), "proj": proj, "avg": avg, "recent": recent, "gp": gp,
-                    "value": value, "floor": round(floor, 1)}
+                    "value": proj}   # this week's projection, league-scored
         slot_starters = [(slot, line(starters[i]) if i < len(starters) and starters[i] not in ("0", "") and starters[i] in players_db else None)
                          for i, slot in enumerate(starter_slots)]
         bench = [line(str(p)) for p in (my.get("players") or []) if str(p) not in starters and str(p) not in held]
@@ -2988,14 +2986,14 @@ async def get_waivers(req: UserRequest):
                 continue
             if (fa["injury_status"] or "").lower() in ("out", "ir", "pup", "sus"):
                 continue
-            opts = [((s["floor"] if s else -1.0), slot, s) for slot, s in slot_starters if eligible_for(fa, slot)]
+            opts = [((s["proj"] if s else -1.0), slot, s) for slot, s in slot_starters if eligible_for(fa, slot)]
             w = min(opts, key=lambda t: t[0]) if opts else None
             gain = round(fa["value"] - max(w[0], 0), 1) if w else 0.0
             pool = [b for b in bench if b["position"] == fa["position"]] or bench
-            drop = min(pool, key=lambda b: (b["floor"], b["avg"])) if pool else None
+            drop = min(pool, key=lambda b: (b["proj"], b["avg"])) if pool else None
             avail.append({**fa, "gain": gain, "upgrade": gain >= MIN_GAIN,
                           "replaces": {"slot": w[1], "name": w[2]["name"] if w and w[2] else None} if w else None,
-                          "drop": {"name": drop["name"], "position": drop["position"], "value": max(drop["avg"], drop["proj"])} if drop else None,
+                          "drop": {"name": drop["name"], "position": drop["position"], "value": drop["proj"]} if drop else None,
                           "on_waivers": pid in on_waivers, "trending": trend_add.get(pid, 0)})
         avail.sort(key=lambda a: (-a["upgrade"], -a["gain"] if a["upgrade"] else -a["value"]))
         top = avail[:TOP_N]
@@ -3012,8 +3010,8 @@ async def get_waivers(req: UserRequest):
                     "won": sum(1 for x in allres if x["status"] == "complete"), "failed": sum(1 for x in allres if x["status"] == "failed"),
                     "next_run": soon[0]["waiver"]["next_run"] if soon else None, "next_league": soon[0]["league"] if soon else None},
         "results": rows,
-        "note": "Value = best of season average and last-2-week average (league-scored); projection for players with no games. "
-                "Upgrade = beats the weakest starter he could replace by 1+ pt. Claims you've put in can't be read from Sleeper until waivers run; "
+        "note": "Ranked on this week's projection (league-scored). "
+                "Upgrade = projects 1+ pt more than the lowest-projected starter he could replace. Claims you've put in can't be read from Sleeper until waivers run; "
                 "mark them Claimed here. Next run comes from when this league's claims last processed, or its settings if none have.",
     }
 

@@ -6824,6 +6824,7 @@ async def get_playoff_tracker(req: UserRequest):
                 except Exception:
                     item["week_game"] = None
                 opp_name = tname.get(opp) if opp else (item.get("week_game") or {}).get("opp") or "TBD"
+                item["title_path"] = in_winners and not (g.get("p") and g.get("p") != 1)
                 if g.get("p") and g.get("p") != 1:
                     what = f"{_ordinal(g['p'])}-place game"
                 elif in_winners:
@@ -6922,10 +6923,16 @@ async def get_playoff_tracker(req: UserRequest):
         sect["game"].sort(key=lambda x: (x["seed"], x["order"]))
         sect["bye"].sort(key=lambda x: (x["seed"], x["order"]))
         sect["over"].sort(key=lambda x: (x.get("kind", 9), x["seed"], x["order"]))
+    # playoffs once started: still alive for the title (games, byes, champions) first, then teams that lost — each by seed
+    P = B["playoffs"]
+    P["alive"] = sorted([x for x in P["game"] if x.get("title_path")] + P["bye"] + [x for x in P["over"] if x.get("line", "").startswith("🏆")],
+                        key=lambda x: (x["seed"], x["order"]))
+    P["lost"] = sorted([x for x in P["game"] if not x.get("title_path")] + [x for x in P["over"] if not x.get("line", "").startswith("🏆")],
+                       key=lambda x: (x["seed"], x["order"]))
     summary = {k: len(v) for k, v in G.items()}
     for b, sect in B.items():
         for k, v in sect.items():
-            summary[f"{b[0]}_{k}"] = len(v)
+            summary[f"{b[0]}_{k}"] = len(v)   # p_alive / p_lost too
     summary["game"] = summary["game"] + summary["p_game"]
     return {"current_week": current_week, "season": season, "groups": G, "brackets": B,
             "summary": summary,

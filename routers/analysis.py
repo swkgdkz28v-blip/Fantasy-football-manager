@@ -3030,7 +3030,7 @@ async def get_recent_drops(req: UserRequest):
     now_ms = now.timestamp() * 1000
     DAYS = 7
     cutoff = now_ms - DAYS * 86400000
-    YOUNG, RANK_STAR, PTS_STAR = 24, 200, 10.0
+    YOUNG, RANK_STAR, PTS_STAR, RANK_YOUNG = 24, 100, 14.0, 200   # kept tight: notable should be rare
 
     proj_array, weekly_by_player, trending_add = await asyncio.gather(
         get_projections(season, week), _weekly_stats_by_player(season, weeks_completed), get_trending("add", 24, 100))
@@ -3101,7 +3101,8 @@ async def get_recent_drops(req: UserRequest):
             drops.append({"id": p, "name": player_name(pl) or p, "position": pos, "team": pl.get("team") or "FA", "age": age,
                           "years_exp": pl.get("years_exp"), "injury_status": pl.get("injury_status"),
                           "rank": rank if rank < 9999999 else None, "avg": avg, "gp": gp, "proj": proj, "trending": trend_add.get(p, 0),
-                          "flags": flags, "notable": "value" in flags or ("young" in flags and rank <= 600),
+                          "flags": flags,
+                          "notable": pos not in ("K", "DEF") and ("value" in flags or ("young" in flags and rank <= RANK_YOUNG)),
                           "dropped_by": tname.get(r, f"Team {r}"), "dropped_at": ts, "via": ttype,
                           "on_waivers": on_w, "clears": nxt.isoformat() if (on_w and nxt) else None})
         drops.sort(key=lambda d: (-d["notable"], -len(d["flags"]), d["rank"] or 9999999))
@@ -3117,7 +3118,7 @@ async def get_recent_drops(req: UserRequest):
                         "leagues": sum(1 for r in rows if r["notable"])},
             "note": f"Drops by other teams in the last {DAYS} days, players nobody has picked back up. 🌱 age {YOUNG} or under · "
                     f"⭐ Sleeper rank top {RANK_STAR} or {PTS_STAR:g}+ pts a game / projected (league scoring) · 🔥 trending adds on Sleeper · "
-                    "🎯 you're thin at his position. Notable = ⭐, or 🌱 with a decent Sleeper rank."}
+                    f"🎯 you're thin at his position. Notable = ⭐, or 🌱 inside Sleeper's top {RANK_YOUNG} (kickers and defenses never count)."}
 
 
 # ── PLAYOFF ODDS ──────────────────────────────────────────────────────────────

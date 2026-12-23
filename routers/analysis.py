@@ -3083,7 +3083,7 @@ async def get_recent_drops(req: UserRequest):
         for p, (ts, r, ttype) in latest.items():
             pl = players_db.get(p) or {}
             pos = pl.get("position")
-            if pos not in positions:
+            if pos not in positions or not pl.get("team"):      # skip anyone not on an NFL team
                 continue
             avg, sd, gp, wk = _season_line(weekly_by_player.get(p), ss)
             proj = round(proj_map.get(p, 0), 1)
@@ -3119,7 +3119,7 @@ async def get_recent_drops(req: UserRequest):
     return {"week": week, "days": DAYS, "results": rows,
             "summary": {"drops": len(alld), "notable": sum(1 for d in alld if d["notable"]), "on_waivers": sum(1 for d in alld if d["on_waivers"]),
                         "leagues": sum(1 for r in rows if r["notable"])},
-            "note": f"Drops by other teams in the last {DAYS} days, players nobody has picked back up. 🌱 age {YOUNG} or under · "
+            "note": f"Drops by other teams in the last {DAYS} days, players on an NFL team that nobody has picked back up. 🌱 age {YOUNG} or under · "
                     f"⭐ Sleeper rank top {RANK_STAR} or {PTS_STAR:g}+ pts a game / projected ({PTS_STAR_QB:g}+ for QBs, league scoring) · 🔥 trending adds on Sleeper · "
                     f"🎯 you're thin at his position. Notable = age {MAX_AGE} or under and ⭐, or 🌱 inside Sleeper's top {RANK_YOUNG} (kickers and defenses never count)."}
 

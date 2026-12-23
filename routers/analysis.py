@@ -3016,6 +3016,110 @@ async def get_waivers(req: UserRequest):
     }
 
 
+# ── RECENT DROPS: players other teams cut that you could still grab ──────────
+@router.post("/analysis/recent-drops")
+async def get_recent_drops(req: UserRequest):
+    """Every league, newest first: players other teams dropped in the last 7 days who are still unrostered,
+    with flags — 🌱 young (≤24), ⭐ real value (Sleeper rank, league-scored production or projection),
+    🔥 trending adds, 🎯 fits a need (you're thin at his position) — plus waiver status and the next run."""
+    user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
+    user_id = user["user_id"]
+    week = req.week or current_week
+    weeks_completed = max(0, min(week - 1, current_week - 1))
+    now = datetime.now(timezone.utc)
+    now_ms = now.timestamp() * 1000
+    DAYS = 7
+    cutoff = now_ms - DAYS * 86400000
+    YOUNG, RANK_STAR, PTS_STAR = 24, 200, 10.0
+
+    proj_array, weekly_by_player, trending_add = await asyncio.gather(
+        get_projections(season, week), _weekly_stats_by_player(season, weeks_completed), get_trending("add", 24, 100))
+    trend_add = {str(t.get("player_id")): t.get("count", 0) for t in trending_add}
+    tx_weeks = sorted({w for w in (week, week - 1, week - 2) if w >= 1})
+
+    async def one(order, league):
+        lid = league["league_id"]
+        st = league.get("settings") or {}
+        ss = league.get("scoring_settings") or {}
+        rosters, league_users, *txw = await asyncio.gather(get_rosters(lid), get_league_users(lid), *[get_transactions(lid, w) for w in tx_weeks])
+        my = next((r for r in rosters if r.get("owner_id") == user_id), None)
+        if not my:
+            return None
+        rid = my["roster_id"]
+        me_u = next((u for u in league_users if u["user_id"] == user_id), None)
+        tname = {r["roster_id"]: _team_name(r, league_users, f"Team {r['roster_id']}") for r in rosters}
+        txs = [t for lst in txw for t in (lst or []) if t.get("status") == "complete"]
+        wtx = [t for lst in txw for t in (lst or []) if t.get("type") == "waiver" and t.get("status") in ("complete", "failed")]
+        nxt, _, basis, daily = _waiver_next_run(st, wtx, now)
+        rostered = {str(p) for r in rosters for p in (r.get("players") or [])}
+        positions = league_positions(league)
+        proj_map = build_proj_map(proj_array, ss)
+        clear_ms = (st.get("waiver_clear_days") or 0) * 86400000
+
+        # how thin am I: players I have at a position vs starting slots that only he could fill
+        slots = [x for x in league.get("roster_positions", []) if x not in ("BN", "IR", "TAXI")]
+        held = {str(p) for p in (my.get("taxi") or []) + (my.get("reserve") or [])}
+        have = {}
+        for p in my.get("players") or []:
+            if str(p) in held:
+                continue
+            pos = (players_db.get(str(p)) or {}).get("position")
+            have[pos] = have.get(pos, 0) + 1
+        need_pos = {pos for pos in positions if have.get(pos, 0) < slots.count(pos) + 1}
+
+        latest = {}                       # newest drop per player
+        for t in txs:
+            ts = t.get("status_updated") or 0
+            if ts < cutoff:
+                continue
+            for p, r in (t.get("drops") or {}).items():
+                p = str(p)
+                if r == rid or p in rostered:
+                    continue
+                if p not in latest or ts > latest[p][0]:
+                    latest[p] = (ts, r, t.get("type"))
+        drops = []
+        for p, (ts, r, ttype) in latest.items():
+            pl = players_db.get(p) or {}
+            pos = pl.get("position")
+            if pos not in positions:
+                continue
+            avg, sd, gp, wk = _season_line(weekly_by_player.get(p), ss)
+            proj = round(proj_map.get(p, 0), 1)
+            rank = pl.get("search_rank") or 9999999
+            age = pl.get("age")
+            flags = []
+            if age and age <= YOUNG:
+                flags.append("young")
+            if rank <= RANK_STAR or avg >= PTS_STAR or proj >= PTS_STAR:
+                flags.append("value")
+            if trend_add.get(p, 0) > 0:
+                flags.append("trending")
+            if pos in need_pos:
+                flags.append("need")
+            on_w = bool(clear_ms) and now_ms - ts < clear_ms
+            drops.append({"id": p, "name": player_name(pl) or p, "position": pos, "team": pl.get("team") or "FA", "age": age,
+                          "years_exp": pl.get("years_exp"), "injury_status": pl.get("injury_status"),
+                          "rank": rank if rank < 9999999 else None, "avg": avg, "gp": gp, "proj": proj, "trending": trend_add.get(p, 0),
+                          "flags": flags, "notable": "value" in flags or ("young" in flags and rank <= 600),
+                          "dropped_by": tname.get(r, f"Team {r}"), "dropped_at": ts, "via": ttype,
+                          "on_waivers": on_w, "clears": nxt.isoformat() if (on_w and nxt) else None})
+        drops.sort(key=lambda d: (-d["notable"], -len(d["flags"]), d["rank"] or 9999999))
+        return {"order": order, "league_id": lid, "league": league["name"], "team": (me_u or {}).get("metadata", {}).get("team_name") or "",
+                "next_run": nxt.isoformat() if nxt else None, "basis": basis, "daily": daily,
+                "drops": drops, "notable": sum(1 for d in drops if d["notable"])}
+
+    rows = [r for r in await asyncio.gather(*[one(i, lg) for i, lg in enumerate(leagues)]) if r]
+    rows.sort(key=lambda r: r["order"])
+    alld = [d for r in rows for d in r["drops"]]
+    return {"week": week, "days": DAYS, "results": rows,
+            "summary": {"drops": len(alld), "notable": sum(1 for d in alld if d["notable"]), "on_waivers": sum(1 for d in alld if d["on_waivers"]),
+                        "leagues": sum(1 for r in rows if r["notable"])},
+            "note": f"Drops by other teams in the last {DAYS} days, players nobody has picked back up. 🌱 age {YOUNG} or under · "
+                    f"⭐ Sleeper rank top {RANK_STAR} or {PTS_STAR:g}+ pts a game / projected (league scoring) · 🔥 trending adds on Sleeper · "
+                    "🎯 you're thin at his position. Notable = ⭐, or 🌱 with a decent Sleeper rank."}
+
+
 # ── PLAYOFF ODDS ──────────────────────────────────────────────────────────────
 
 def _byes_for(spots):

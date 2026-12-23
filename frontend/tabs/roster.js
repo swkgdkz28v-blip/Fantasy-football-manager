@@ -360,6 +360,61 @@ function WaiversView({ data }) {
     data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note));
 }
 
+// ── RECENT DROPS VIEW ────────────────────────────────────────────────────────
+const DROP_FLAGS = { young: ['🌱', 'Young', 'var(--accent)'], value: ['⭐', 'Value', 'var(--accent3)'], trending: ['🔥', 'Trending', 'var(--accent2)'], need: ['🎯', 'Need', 'var(--accent4)'] };
+function RecentDropsView({ data }) {
+  const C = useClaims();
+  const [view, setView] = useState(() => store.get('drops.view', 'notable'));
+  if (!data) return null;
+  const sm = data.summary || {}, rows = data.results || [];
+  const setV = v => { setView(v); store.set('drops.view', v); };
+  const keep = d => view === 'all' || d.notable;
+  const active = rows.filter(r => r.drops.some(keep));
+  const quiet = rows.filter(r => !active.includes(r));
+  const ago = ms => { const h = (Date.now() - ms) / 3600000; return h < 1 ? `${Math.max(1, Math.round(h * 60))}m ago` : h < 48 ? `${Math.round(h)}h ago` : `${Math.round(h / 24)}d ago`; };
+  const chip = (v, label, n) => e('button', { key: v, onClick: () => setV(v), style: { flex: 1, padding: '6px 4px', fontSize: 12, fontWeight: 700, borderRadius: 8,
+    border: `1px solid ${view === v ? 'var(--accent)' : 'var(--border)'}`, background: view === v ? 'var(--surface2)' : 'transparent', color: view === v ? 'var(--text)' : 'var(--text3)' } }, `${label} ${n}`);
+  const dropRow = (r, d) => { const on = C.has(r.league_id, d.id);
+    return e('div', { key: d.id, style: { padding: '8px 0', borderTop: '1px solid var(--border)', opacity: d.notable ? 1 : 0.75 } },
+      e('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+        e(PosBadge, { pos: d.position }),
+        e('div', { style: { flex: 1, minWidth: 0 } },
+          e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, d.name,
+            e('span', { style: { fontSize: 11, fontWeight: 400, color: 'var(--text3)' } }, ` ${d.team}${d.age ? ` · ${d.age}y` : ''}${d.injury_status ? ` · ${d.injury_status}` : ''}`)),
+          e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 3 } },
+            d.flags.map(f => { const [ic, lab, col] = DROP_FLAGS[f] || ['', f, 'var(--text3)'];
+              return e('span', { key: f, style: { fontSize: 10, fontWeight: 800, color: col, border: `1px solid ${col}`, borderRadius: 6, padding: '1px 6px' } },
+                `${ic} ${lab}${f === 'trending' ? ` ${d.trending}` : ''}`); }))),
+        e('button', { onClick: () => C.toggle(r.league_id, d.id), style: { padding: '6px 10px', fontSize: 12, fontWeight: 800, borderRadius: 8, whiteSpace: 'nowrap',
+          border: `1px solid ${on ? 'var(--accent)' : 'var(--border)'}`, background: on ? 'rgba(0,229,160,0.12)' : 'transparent', color: on ? 'var(--accent)' : 'var(--text2)' } },
+          on ? '✓ Claimed' : '+ Claim')),
+      e('div', { style: { fontSize: 11, color: 'var(--text3)', marginTop: 3 } },
+        `Dropped by ${d.dropped_by} · ${ago(d.dropped_at)}`,
+        d.on_waivers ? e('span', { style: { color: 'var(--accent3)', fontWeight: 700 } }, ` · ⏳ on waivers${d.clears ? ` → ${whenRun(d.clears)}` : ''}`)
+                     : e('span', { style: { color: 'var(--accent)', fontWeight: 700 } }, ' · free agent now'),
+        (d.avg > 0 || d.proj > 0) && ` · ${d.avg > 0 ? `${d.avg} avg` : ''}${d.avg > 0 && d.proj > 0 ? ' · ' : ''}${d.proj > 0 ? `${d.proj} proj` : ''}`)); };
+  const card = r => e(Card, { key: r.league_id, borderColor: r.notable ? 'var(--accent3)' : undefined },
+    e('div', { className: 'card-header' },
+      e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+      r.notable > 0 && e('span', { style: { fontSize: 12, fontWeight: 800, color: 'var(--accent3)' } }, `⭐ ${r.notable}`)),
+    r.next_run && e('div', { style: { fontSize: 11, color: 'var(--text2)', marginBottom: 4 } }, `⏰ Next waivers: ${whenRun(r.next_run)}${r.basis === 'settings' ? ' · est.' : ''}`),
+    r.drops.filter(keep).map(d => dropRow(r, d)));
+  return e('div', null,
+    e('div', { className: 'stat-row' },
+      e(StatTile, { value: sm.notable ?? 0, label: 'Notable Drops', color: 'var(--accent3)' }),
+      e(StatTile, { value: sm.leagues ?? 0, label: 'Leagues', color: 'var(--accent4)' }),
+      e(StatTile, { value: sm.on_waivers ?? 0, label: 'Still on Waivers', color: 'var(--accent)' }),
+      e(StatTile, { value: sm.drops ?? 0, label: `All Drops (${data.days}d)`, color: 'var(--text)' })),
+    e('div', { style: { display: 'flex', gap: 6, margin: '0 0 10px' } }, chip('notable', '⭐ Notable', sm.notable ?? 0), chip('all', 'All drops', sm.drops ?? 0)),
+    active.map(card),
+    !active.length && e(Alert, { type: 'info' }, e('p', null, view === 'notable' ? 'No notable drops in the last week.' : 'No drops in the last week.')),
+    quiet.length > 0 && e('details', { className: 'card', style: { borderLeft: '3px solid var(--border)' } },
+      e('summary', { style: { cursor: 'pointer', fontSize: 13, fontWeight: 700, color: 'var(--text2)' } }, `Nothing ${view === 'notable' ? 'notable' : 'dropped'} (${quiet.length})`),
+      e('div', { style: { marginTop: 6, fontSize: 12, color: 'var(--text3)' } }, quiet.map(r => e('div', { key: r.league_id, style: { padding: '3px 0' } },
+        `${r.league}${r.drops.length ? ` · ${r.drops.length} minor drop${r.drops.length > 1 ? 's' : ''}` : ''}`)))),
+    data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note));
+}
+
 // ── ROSTER TAB LIST ──────────────────────────────────────────────────────
 FF.tab({ id: 'roster', label: 'Roster', icon: '🧩', groups: [
   { label: 'Roster health', features: [
@@ -371,6 +426,8 @@ FF.tab({ id: 'roster', label: 'Roster', icon: '🧩', groups: [
       endpoint: '/analysis/position-needs', view: PositionNeedsView },
     { id: 'waivers', title: 'Waivers', sub: 'Next run, top available, claim results', icon: '🧲', tint: 'purple',
       endpoint: '/analysis/waivers', view: WaiversView, badge: d => d.summary && cnt(d.summary.with_upgrades, 'orange') },
+    { id: 'recent-drops', title: 'Recent Drops', sub: 'Players other teams cut this week, flagged', icon: '📉', tint: 'orange',
+      endpoint: '/analysis/recent-drops', view: RecentDropsView, badge: d => d.summary && cnt(d.summary.notable, 'orange') },
     { id: 'bye-planner', title: 'Bye Planner', sub: 'Weeks you can’t field a lineup', icon: '🗓️', tint: 'green',
       endpoint: '/analysis/bye-planner', view: ByePlannerView, badge: d => d.summary && cnt(d.summary.leagues_with_holes, 'red') },
   ]},

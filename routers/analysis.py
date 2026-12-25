@@ -31,22 +31,39 @@ ALL_POS_SET = set(ALL_POS)
 IDP_POS = ("DL", "LB", "DB")
 
 
+_pos_memo = {"db": None, "m": {}}
+
 def positions_of(item) -> set:
     """Every fantasy position a player (or a pool row with an 'id') can fill — multi-eligible IDPs
-    such as DL/LB count for both. Falls back to the row's own position."""
+    such as DL/LB count for both. Falls back to the row's own position. Remembered per player
+    (until the players list is re-downloaded) because lineup and waiver math asks millions of times."""
     if not item:
         return set()
-    db = get_cached(players_cache, "players") or {}
+    db = players_cache.get("players") or {}       # single-threaded event loop: no lock needed for a read
+    if _pos_memo["db"] is not db:
+        _pos_memo["db"], _pos_memo["m"] = db, {}
+    iid = item.get("id")
+    key = (iid, item.get("position")) if iid is not None else (None, item.get("position"), tuple(item.get("fantasy_positions") or ()))
+    hit = _pos_memo["m"].get(key)
+    if hit is not None:
+        return hit
     p = db.get(str(item.get("id"))) if item.get("id") is not None else None
     fps = (p or {}).get("fantasy_positions") or item.get("fantasy_positions") or []
     out = set(fps)
     if item.get("position"):
         out.add(item["position"])
+    out = frozenset(out)
+    _pos_memo["m"][key] = out
     return out
 
 
+_slot_sets = {}
+
 def eligible_for(item, slot) -> bool:
-    return bool(positions_of(item) & set(SLOT_ELIGIBILITY.get(slot, [slot])))
+    ss = _slot_sets.get(slot)
+    if ss is None:
+        ss = _slot_sets[slot] = frozenset(SLOT_ELIGIBILITY.get(slot, [slot]))
+    return not positions_of(item).isdisjoint(ss)
 
 
 def league_positions(league) -> set:
@@ -1096,8 +1113,22 @@ def lineup_moves(lineup):
 
 # ── SEASON STATS HELPERS (shared by Optimal Lineup + Upgrade Recs) ────────────
 
+_wsbp_cache: dict = {}
+
 async def _weekly_stats_by_player(season, weeks_completed):
-    """{player_id: [weekly raw-stat dicts for weeks the player actually played (gp>=1)]}"""
+    """{player_id: [weekly raw-stat dicts for weeks the player actually played (gp>=1)]}
+    Kept for 5 minutes and shared by every screen, so per-player season lines can be remembered too."""
+    import time as _t
+    key = (season, weeks_completed)
+    hit = _wsbp_cache.get(key)
+    if hit and _t.monotonic() - hit[0] < 300:
+        return hit[1]
+    by_player = await _weekly_stats_by_player_fresh(season, weeks_completed)
+    _wsbp_cache.clear()
+    _wsbp_cache[key] = (_t.monotonic(), by_player)
+    return by_player
+
+async def _weekly_stats_by_player_fresh(season, weeks_completed):
     by_player = {}
     if weeks_completed <= 0:
         return by_player
@@ -1108,12 +1139,36 @@ async def _weekly_stats_by_player(season, weeks_completed):
     return by_player
 
 
+_line_memo: dict = {}
+_sk_memo: dict = {}
+
+def _skey(ss):
+    hit = _sk_memo.get(id(ss))
+    if hit is not None and hit[0] is ss:
+        return hit[1]
+    if len(_sk_memo) > 2000:
+        _sk_memo.clear()
+    k = scoring_key(ss)
+    _sk_memo[id(ss)] = (ss, k)
+    return k
+
 def _season_line(weekly, ss):
-    """Score each played week with the league's scoring_settings.
+    """Score each played week with the league's scoring_settings (remembered per player list + scoring).
     Returns (avg_per_game, std_dev, games_played, [weekly points]).
     std_dev is sample standard deviation (None with fewer than 2 games)."""
     if not weekly:
         return 0.0, None, 0, []
+    key = (id(weekly), _skey(ss))
+    hit = _line_memo.get(key)
+    if hit is not None and hit[0] is weekly:
+        return hit[1]
+    if len(_line_memo) > 300000:
+        _line_memo.clear()
+    res = _season_line_calc(weekly, ss)
+    _line_memo[key] = (weekly, res)
+    return res
+
+def _season_line_calc(weekly, ss):
     pts = [round(sum(ss.get(k, 0) * v for k, v in st.items() if isinstance(v, (int, float))), 2) for st in weekly]
     gp = len(pts)
     avg = sum(pts) / gp
@@ -1198,7 +1253,8 @@ async def get_optimal_lineup(req: UserRequest):
                               and proj_map.get(pid, 0) >= 3 and not has_played(pid)
                               and (pp.get("injury_status") or "").upper() not in ("OUT", "IR", "PUP", "SUS"))
         taxi_pool = [ext(pid, pp, "taxi") for pid in taxi_ids if (pp := players_db.get(pid)) and ok(pid, pp)]
-        fa_only = [ext(pid, pp, "FA") for pid, pp in players_db.items() if pid not in rostered and ok(pid, pp)]
+        fa_only = [ext(pid, pp, "FA") for pid in proj_map if proj_map[pid] >= 3 and pid not in rostered
+                   and (pp := players_db.get(pid)) and ok(pid, pp)]
         # taxi first (already yours — just promote), then FAs; within each, best projection first
         fa_pool = sorted(taxi_pool, key=lambda x: -x["pts"]) + sorted(fa_only, key=lambda x: -x["pts"])
         fa_upgrades, used_fa = [], set()
@@ -1208,7 +1264,7 @@ async def get_optimal_lineup(req: UserRequest):
                 continue
             cur = sl["optimal"]; cur_pts = (cur or {}).get("pts", 0)
             elig = SLOT_ELIGIBILITY.get(sl["slot"], [sl["slot"]])
-            cands = [f for f in fa_pool if eligible_for(f, sl["slot"]) and f["id"] not in used_fa and f["pts"] >= cur_pts + FA_MIN_GAIN]
+            cands = [f for f in fa_pool if f["pts"] >= cur_pts + FA_MIN_GAIN and f["id"] not in used_fa and eligible_for(f, sl["slot"])]
             best = max(cands, key=lambda f: (f["pts"], f["source"] == "taxi")) if cands else None
             if best:
                 used_fa.add(best["id"])
@@ -2908,9 +2964,14 @@ async def get_waivers(req: UserRequest):
     proj_array, weekly_by_player, trending_add = await asyncio.gather(
         get_projections(season, week), _weekly_stats_by_player(season, weeks_completed), get_trending("add", 24, 100))
     trend_add = {str(t.get("player_id")): t.get("count", 0) for t in trending_add}
-    proj_ids = {str(e.get("player_id")) for e in proj_array if e.get("player_id")}
-    candidates = [pid for pid, p in players_db.items()
-                  if p.get("position") in ALL_POS_SET and p.get("team") and (pid in weekly_by_player or pid in proj_ids)]
+    # Waivers ranks on this week's projection, so only players projected for something are worth scoring
+    # league by league (skips thousands of zero-projection players per league)
+    projected = set()                      # projected above zero in at least one of your leagues' scoring
+    for lg in leagues:
+        pm = build_proj_map(proj_array, lg.get("scoring_settings") or {})   # remembered per scoring
+        projected.update(pid for pid, v in pm.items() if round(v, 1) > 0)
+    candidates = [pid for pid, p in players_db.items()          # players-list order keeps ties ranked as before
+                  if pid in projected and p.get("position") in ALL_POS_SET and p.get("team")]
     tx_weeks = sorted({w for w in (week, week - 1) if w >= 1})
 
     async def one(order, league):
@@ -2983,16 +3044,19 @@ async def get_waivers(req: UserRequest):
         bench = [b for b in bench if b["name"]]
 
         avail = []
+        weakest = {}                      # best slot to replace, per set of positions a player can fill
         for pid in candidates:
-            if pid in rostered:
+            if pid in rostered or round(proj_map.get(pid, 0), 1) <= 0:
+                continue
+            pl0 = players_db.get(pid) or {}
+            if pl0.get("position") not in positions or (pl0.get("injury_status") or "").lower() in ("out", "ir", "pup", "sus"):
                 continue
             fa = line(pid)
-            if fa["position"] not in positions or fa["value"] <= 0:
-                continue
-            if (fa["injury_status"] or "").lower() in ("out", "ir", "pup", "sus"):
-                continue
-            opts = [((s["proj"] if s else -1.0), slot, s) for slot, s in slot_starters if eligible_for(fa, slot)]
-            w = min(opts, key=lambda t: t[0]) if opts else None
+            pk = positions_of(fa)
+            if pk not in weakest:
+                opts = [((s["proj"] if s else -1.0), slot, s) for slot, s in slot_starters if eligible_for(fa, slot)]
+                weakest[pk] = min(opts, key=lambda t: t[0]) if opts else None
+            w = weakest[pk]
             gain = round(fa["value"] - max(w[0], 0), 1) if w else 0.0
             pool = [b for b in bench if b["position"] == fa["position"]] or bench
             drop = min(pool, key=lambda b: (b["proj"], b["avg"])) if pool else None

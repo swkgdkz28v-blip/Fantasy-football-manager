@@ -317,7 +317,26 @@ async def get_transactions(league_id: str, week: int) -> list:
 
 # ── HELPERS ───────────────────────────────────────────────────────────────────
 
+# Many leagues share the same scoring, and every screen scores the same projections again, so results are
+# remembered per (projection list, scoring). The projection list is the cached object, so a new download
+# (new object) gets fresh results. Callers only read the returned dict.
+_proj_memo: dict = {}
+
+def scoring_key(ss: dict) -> tuple:
+    return tuple(sorted((k, v) for k, v in (ss or {}).items() if isinstance(v, (int, float))))
+
 def build_proj_map(proj_array: list, scoring_settings: dict) -> dict:
+    key = (id(proj_array), scoring_key(scoring_settings))
+    hit = _proj_memo.get(key)
+    if hit is not None and hit[0] is proj_array:
+        return hit[1]
+    if len(_proj_memo) > 400:
+        _proj_memo.clear()
+    result = _build_proj_map(proj_array, scoring_settings)
+    _proj_memo[key] = (proj_array, result)
+    return result
+
+def _build_proj_map(proj_array: list, scoring_settings: dict) -> dict:
     """Build player_id → projected pts map for a specific league's scoring."""
     proj_map = {}
     for entry in proj_array:

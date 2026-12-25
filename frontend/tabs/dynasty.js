@@ -127,7 +127,7 @@ function OverviewView({ data }) {
   data.results.forEach(r => { tierCounts[r.tier] = (tierCounts[r.tier] || 0) + 1; stratCounts[r.strategy] = (stratCounts[r.strategy] || 0) + 1; });
 
   const TIER_COLORS = { Juggernaut: 'var(--accent)', Contender: 'var(--accent4)', Fringe: 'var(--accent3)', Rebuild: 'var(--accent2)' };
-  const STRAT_COLORS = { 'Win Now': 'var(--accent)', 'Sell High': 'var(--accent4)', Patience: 'var(--accent3)', 'Trust the Process': '#ff8c42', 'Full Rebuild': 'var(--accent2)' };
+  const STRAT_COLORS = { 'Win Now': 'var(--accent)', 'Sell High': 'var(--accent4)', Patience: 'var(--accent3)', 'Trust the Process': '#d9661f', 'Full Rebuild': 'var(--accent2)' };
 
   return e('div', null,
     e('div', { className: 'grid-2', style: { marginBottom: 16 } },
@@ -144,10 +144,10 @@ function OverviewView({ data }) {
       )
     ),
     e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 } },
-      Object.entries(tierCounts).map(([t, c]) => e('div', { key: t, style: { padding: '5px 12px', borderRadius: 20, border: `1px solid ${TIER_COLORS[t]}`, fontSize: 12, fontWeight: 700, color: TIER_COLORS[t], background: 'rgba(255,255,255,0.04)' } }, `${t}: ${c}`))
+      Object.entries(tierCounts).map(([t, c]) => e('div', { key: t, style: { padding: '5px 12px', borderRadius: 20, border: `1px solid ${TIER_COLORS[t]}`, fontSize: 12, fontWeight: 700, color: TIER_COLORS[t], background: 'rgba(20,26,36,0.04)' } }, `${t}: ${c}`))
     ),
     e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 20 } },
-      Object.entries(stratCounts).map(([s, c]) => e('div', { key: s, style: { padding: '5px 12px', borderRadius: 20, border: `1px solid ${STRAT_COLORS[s]}`, fontSize: 12, fontWeight: 700, color: STRAT_COLORS[s], background: 'rgba(255,255,255,0.04)' } }, `${s}: ${c}`))
+      Object.entries(stratCounts).map(([s, c]) => e('div', { key: s, style: { padding: '5px 12px', borderRadius: 20, border: `1px solid ${STRAT_COLORS[s]}`, fontSize: 12, fontWeight: 700, color: STRAT_COLORS[s], background: 'rgba(20,26,36,0.04)' } }, `${s}: ${c}`))
     ),
     e(Card, { style: { marginBottom: 20 } },
       e('div', { style: { fontFamily: 'Bebas Neue', letterSpacing: 2, color: 'var(--text2)', marginBottom: 12 } }, 'ALL LEAGUES OVERVIEW'),
@@ -157,7 +157,7 @@ function OverviewView({ data }) {
           { label: 'Draft', score: r.scores?.Draft, color: 'var(--purple)' },
           { label: 'Age', score: r.scores?.Age, color: 'var(--accent3)' },
           { label: 'Depth', score: r.scores?.Depth, color: 'var(--accent)' },
-          { label: 'Record', score: r.scores?.Record, color: '#00e5a0' },
+          { label: 'Record', score: r.scores?.Record, color: 'var(--accent)' },
         ];
         return e('div', { key: r.league, style: { marginBottom: 14 } },
           e('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 } },
@@ -276,7 +276,7 @@ function DeepDiveView({ data }) {
   const [openPos, setOpenPos] = useState(() => new Set(data.position_groups.filter(g => g.need).map(g => g.position)));
   const togglePos = k => setOpenPos(p => { const n = new Set(p); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const v = data.verdict || {};
-  const GRADE_COLOR = { A: 'var(--accent)', B: 'var(--accent4)', C: 'var(--accent3)', D: '#ff8c42', F: 'var(--accent2)', '—': 'var(--text3)' };
+  const GRADE_COLOR = { A: 'var(--accent)', B: 'var(--accent4)', C: 'var(--accent3)', D: '#d9661f', F: 'var(--accent2)', '—': 'var(--text3)' };
   const pct = x => x == null ? '—' : `.${String(Math.round(x * 1000)).padStart(3, '0')}`;
   const Section = ({ title, right, children }) => e('div', { style: { marginBottom: 18 } },
     e('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8, paddingBottom: 4, borderBottom: '1px solid var(--border)' } },
@@ -323,7 +323,7 @@ function DeepDiveView({ data }) {
         e(Tag, { color: 'gray' }, `${data.pts_vs_avg >= 1 ? '+' : ''}${((data.pts_vs_avg - 1) * 100).toFixed(0)}% vs league starters`)
       ),
       // verdict banner
-      e('div', { style: { padding: '12px 14px', background: 'rgba(255,255,255,0.03)', border: `1px solid ${v.status_color}`, borderLeft: `4px solid ${v.status_color}`, borderRadius: 8 } },
+      e('div', { style: { padding: '12px 14px', background: 'rgba(20,26,36,0.03)', border: `1px solid ${v.status_color}`, borderLeft: `4px solid ${v.status_color}`, borderRadius: 8 } },
         e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.3rem', letterSpacing: 2, color: v.status_color, marginBottom: 4 } }, `${v.flagged ? '🚩 ' : ''}${v.status}`),
         e('div', { style: { fontSize: 12, color: 'var(--text2)', lineHeight: 1.5, marginBottom: 8 } }, v.headline),
         (data.specifics || []).map((t, i) => e('div', { key: 's' + i, style: { fontSize: 12, color: 'var(--text)', padding: '5px 10px', background: 'rgba(255,179,71,0.08)', border: '1px solid rgba(255,179,71,0.3)', borderRadius: 6, marginBottom: 4 } }, '⚠ ' + t)),
@@ -342,7 +342,7 @@ function DeepDiveView({ data }) {
 
     // ── score bars ──
     e(Card, null,
-      [['Roster', 'var(--accent4)'], ['Draft', 'var(--purple)'], ['Age', 'var(--accent3)'], ['Depth', 'var(--accent)'], ['Record', '#00e5a0']]
+      [['Roster', 'var(--accent4)'], ['Draft', 'var(--purple)'], ['Age', 'var(--accent3)'], ['Depth', 'var(--accent)'], ['Record', 'var(--accent)']]
         .map(([k, c]) => e(BarRow, { key: k, label: k, score: data.scores?.[k] ?? 0, color: c })),
       e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 6 } }, `roster score ${data.roster_composite}/5 · with record ${data.composite}/5`)
     ),
@@ -681,13 +681,13 @@ function PlayoffPictureView({ data }) {
     return null; };
   const bigMove = r => { const d = dOf(r); if (!d || !(d.movedIn || d.fellOut)) return null;
     return e('div', { style: { display: 'inline-block', fontSize: 10, fontWeight: 900, borderRadius: 6, padding: '2px 8px', marginBottom: 3,
-      color: d.movedIn ? '#0d0f14' : '#fff', background: d.movedIn ? 'var(--accent)' : 'var(--accent2)' } },
+      color: d.movedIn ? '#ffffff' : '#fff', background: d.movedIn ? 'var(--accent)' : 'var(--accent2)' } },
       d.movedIn ? `⬆ MOVED INTO THE PLAYOFFS · was #${d.from}` : `⬇ FELL OUT OF THE PLAYOFFS · was #${d.from}`); };
   const rowBg = r => { const d = dOf(r); return !d ? null : d.movedIn ? 'rgba(0,229,160,0.10)' : d.fellOut ? 'rgba(255,77,109,0.10)' : null; };
   const rowEdge = r => { const d = dOf(r); return !d ? null : d.movedIn ? 'var(--accent)' : d.fellOut ? 'var(--accent2)' : null; };
   const keep = r => !changedOnly || changed(r);
   if (!sm.leagues) return e(Alert, { type: 'info' }, e('p', null, 'No leagues still in the regular season.'));
-  const pctColor = p => p >= 85 ? 'var(--accent)' : p >= 60 ? 'var(--accent4)' : p >= 35 ? 'var(--accent3)' : p >= 10 ? '#ff8c42' : 'var(--accent2)';
+  const pctColor = p => p >= 85 ? 'var(--accent)' : p >= 60 ? 'var(--accent4)' : p >= 35 ? 'var(--accent3)' : p >= 10 ? '#d9661f' : 'var(--accent2)';
   // clinch math for your team: ✅ clinched · ❌ eliminated · magic number (in a spot) · elimination number (out)
   const CL = { clinched: ['✅ CLINCHED', 'var(--accent)'], eliminated: ['❌ ELIMINATED', 'var(--accent2)'], magic: ['🔢 MAGIC', 'var(--accent4)'], elim: ['⏳ ELIM', 'var(--accent3)'] };
   const chip = c => { if (!c || !CL[c.code]) return null; const [t, col] = CL[c.code];

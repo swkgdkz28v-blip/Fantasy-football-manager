@@ -271,7 +271,7 @@ function RecentTradesView({ data }) {
       background: t.mine ? 'rgba(0,229,160,0.08)' : 'var(--surface)', border: `1px solid ${t.mine ? 'var(--accent)' : 'var(--border)'}`,
       borderLeft: `${t.mine ? 5 : 1}px solid ${t.mine ? 'var(--accent)' : 'var(--border)'}`, borderRadius: 10, padding: '8px 12px', marginBottom: 8 } },
     e('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 2 } },
-      t.mine ? e('span', { style: { fontSize: 11, fontWeight: 800, color: '#0d0f14', background: 'var(--accent)', borderRadius: 6, padding: '2px 7px' } }, '⭐ YOUR TRADE')
+      t.mine ? e('span', { style: { fontSize: 11, fontWeight: 800, color: '#ffffff', background: 'var(--accent)', borderRadius: 6, padding: '2px 7px' } }, '⭐ YOUR TRADE')
              : e('span', { style: { fontSize: 11, color: 'var(--text3)' } }, t.teams > 2 ? `${t.teams}-team trade` : t.sides.map(s => s.team).join(' ⇄ ')),
       e('span', { style: { fontSize: 11, color: 'var(--text3)', whiteSpace: 'nowrap' } }, `${fmt(t.created)} · wk ${t.week}`)),
     // your trade: show "you got" then "you gave"; others: each team's haul

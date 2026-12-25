@@ -67,7 +67,7 @@ function WeeklyDigestView({ data }) {
 function ThereIsAChanceView({ data }) {
   if (!data) return null;
   const sm = data.summary || {};
-  const COLOR = { WON: 'var(--accent)', 'LOCKED IN': 'var(--accent)', WINNING: 'var(--accent)', 'COIN FLIP': 'var(--accent3)', "THERE'S A CHANCE": 'var(--accent3)', 'LONG SHOT': '#ff8c42', ELIMINATED: 'var(--accent2)', LOST: 'var(--accent2)', TIED: 'var(--text2)' };
+  const COLOR = { WON: 'var(--accent)', 'LOCKED IN': 'var(--accent)', WINNING: 'var(--accent)', 'COIN FLIP': 'var(--accent3)', "THERE'S A CHANCE": 'var(--accent3)', 'LONG SHOT': '#d9661f', ELIMINATED: 'var(--accent2)', LOST: 'var(--accent2)', TIED: 'var(--text2)' };
   const chip = (p, color) => e('div', { key: p.id, style: { display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 8px', background: 'var(--bg)', border: `1px solid ${color}`, borderRadius: 6 } },
     e(PosBadge, { pos: p.position }), e('span', { style: { fontSize: 11 } }, p.name),
     p.state === 'live'
@@ -364,7 +364,7 @@ function WeekRecordView({ data }) {
 function WeekReviewView({ data }) {
   if (!data?.results?.length) return e(Alert, { type: 'info' }, e('p', null, 'No matchup data found for that week.'));
   const S = data.summary || {};
-  const GRADE_COLOR = { A: 'var(--accent)', B: 'var(--accent4)', C: 'var(--accent3)', D: '#ff8c42', F: 'var(--accent2)' };
+  const GRADE_COLOR = { A: 'var(--accent)', B: 'var(--accent4)', C: 'var(--accent3)', D: '#d9661f', F: 'var(--accent2)' };
   const gradeChips = Object.entries(S.grades || {}).filter(([, n]) => n > 0);
 
   const DiffRow = ({ p }) => e('div', { className: 'player-row' },

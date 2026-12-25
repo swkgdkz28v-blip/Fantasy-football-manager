@@ -77,7 +77,7 @@ function IrIneligibleView({ data }) {
 
 function PositionNeedsView({ data }) {
   if (!data?.needs_by_pos || !Object.keys(data.needs_by_pos).length) return e(Alert, { type: 'success', title: '✅ All Positions Covered' }, e('p', null, 'Every position has at least starter depth.'));
-  const GRADE_COLOR = { Empty: '#ff3333', Underfilled: 'var(--accent2)', 'No Depth': 'var(--accent3)', Thin: 'var(--accent4)', 'Flex Short': 'var(--accent2)' };
+  const GRADE_COLOR = { Empty: '#b81f1f', Underfilled: 'var(--accent2)', 'No Depth': 'var(--accent3)', Thin: 'var(--accent4)', 'Flex Short': 'var(--accent2)' };
   return e('div', null,
     Object.entries(data.needs_by_pos).map(([pos, needs]) =>
       e(Card, { key: pos, borderColor: POS_COLORS[pos] },

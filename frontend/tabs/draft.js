@@ -34,7 +34,7 @@ function DraftPicksView({ data }) {
         (r.seasons || []).filter(y => yr === 'all' || y === yr).map(y => {
           const h = held.filter(p => p.season === y), a = away.filter(p => p.season === y);
           const yc = ['var(--accent4)', 'var(--purple)', 'var(--accent3)'][years.indexOf(y) % 3];   // each draft year keeps its own color
-          return e('div', { key: y, style: { border: '1px solid var(--border)', borderLeft: `3px solid ${yc}`, background: 'rgba(255,255,255,0.025)', borderRadius: 10, padding: '8px 10px', marginTop: 8 } },
+          return e('div', { key: y, style: { border: '1px solid var(--border)', borderLeft: `3px solid ${yc}`, background: 'rgba(20,26,36,0.025)', borderRadius: 10, padding: '8px 10px', marginTop: 8 } },
             e('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 6 } },
               e('span', { style: { fontFamily: 'Bebas Neue', fontSize: '1.25rem', letterSpacing: 1, color: yc } }, `${y} Draft`),
               e('span', { style: { fontSize: 11, color: 'var(--text3)' } }, `${(r.order_set || []).includes(y) ? 'Order set · ' : ''}${h.length} pick${h.length === 1 ? '' : 's'}`)),
@@ -211,7 +211,7 @@ function DraftPrepView({ data }) {
       e('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 8 } },
         e('span', { style: { fontSize: 10, fontWeight: 800, color: 'var(--text3)', letterSpacing: 0.5 } }, '🎯 TARGET'),
         (r.targets || []).map(t => e('span', { key: t, style: { fontSize: 12, fontWeight: 800, padding: '2px 9px', borderRadius: 7,
-          color: t === 'BPA' ? 'var(--accent4)' : '#0d0f14', background: t === 'BPA' ? 'var(--surface2)' : 'var(--accent3)' } }, t === 'BPA' ? 'Best available' : t))),
+          color: t === 'BPA' ? 'var(--accent4)' : '#ffffff', background: t === 'BPA' ? 'var(--surface2)' : 'var(--accent3)' } }, t === 'BPA' ? 'Best available' : t))),
       // drafted in this draft so far, by position (fills in once the draft starts)
       e('div', { style: { fontSize: 10, fontWeight: 800, color: 'var(--text3)', letterSpacing: 0.5, margin: '2px 0 4px' } },
         r.draft_live ? `DRAFTED THIS DRAFT (${r.drafted_total})` : `DRAFTED THIS DRAFT · starts when the ${r.draft_year} draft does`),
@@ -233,7 +233,7 @@ function DraftPrepView({ data }) {
           e('div', { style: { fontSize: 14, fontWeight: 800 } }, x.have),
           e('div', { style: { fontSize: 9, color: 'var(--text3)' } }, `start ${x.start}`),
           x.status !== 'ok' && e('div', { style: { fontSize: 9, fontWeight: 800, color: DC[x.status] } }, x.status === 'deep' ? 'DEEP' : 'THIN'),
-          x.target && e('div', { style: { fontSize: 9, fontWeight: 800, color: '#0d0f14', background: 'var(--accent3)', borderRadius: 4, margin: '2px 4px 0' } }, '🎯 TARGET')),
+          x.target && e('div', { style: { fontSize: 9, fontWeight: 800, color: '#ffffff', background: 'var(--accent3)', borderRadius: 4, margin: '2px 4px 0' } }, '🎯 TARGET')),
         x.why && e('div', { style: { fontSize: 9, color: 'var(--text3)', lineHeight: 1.3, marginTop: 3, textAlign: 'center' } }, x.why),
         // the players at that position: ★ = in your lineup now; red past age cliff, orange near it, green 24 or under
         e('div', { style: { marginTop: 4 } }, (x.players || []).map(pl => e('div', { key: pl.id, style: {

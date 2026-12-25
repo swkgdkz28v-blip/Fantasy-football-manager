@@ -342,10 +342,14 @@ table { font-variant-numeric: tabular-nums; }
   .tabroot-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; padding: 0 10px; align-items: start; }
   .group { margin: 0 14px; }
   /* results flow into columns so the width gets used */
-  /* each view renders one root div: its children flow into columns; summary tiles and alerts span the width */
-  .view-body.flow > div { column-count: 2; column-gap: 16px; }
-  .view-body.flow > div > * { break-inside: avoid; }
-  .view-body.flow > div > .stat-row, .view-body.flow > div > .alert, .view-body.flow > div > .span-all { column-span: all; }
+  /* each view renders one root div: its cards sit side by side in a grid (a card is never split across
+     columns); everything else — headings, summary tiles, filters, notes — spans the full width.
+     A card with no card next to it (e.g. a header card) also spans the full width. */
+  .view-body.flow > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; align-items: start; }
+  .view-body.flow > div > * { grid-column: 1 / -1; min-width: 0; }
+  .view-body.flow > div > .card { grid-column: auto; }
+  .view-body.flow > div > .card:first-child:not(:has(+ .card)),
+  .view-body.flow > div > :not(.card) + .card:not(:has(+ .card)) { grid-column: 1 / -1; }
   .stat-row { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
   /* Today */
   .today-wide { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; padding: 0 24px; align-items: start; }
@@ -357,6 +361,6 @@ table { font-variant-numeric: tabular-nums; }
   .sheet-backdrop { align-items: center; }
 }
 @media (min-width: 1300px) {
-  .view-body.flow > div { column-count: 3; }
+  .view-body.flow > div { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .sb-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }

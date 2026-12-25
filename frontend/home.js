@@ -74,6 +74,7 @@ function TodayHome({ tab, me, username, week, onWeek, onSettings, onOpen, onOpen
   let list = rows.filter(r => !ql || r.league.toLowerCase().includes(ql) || (r.opp_name || '').toLowerCase().includes(ql)
                               || (r.my_players || []).some(p => (p.name || '').toLowerCase().includes(ql)));
   if (filter === 'closest') list = [...list].sort((a, b) => (a.status === 'FINAL') - (b.status === 'FINAL') || Math.abs(a.diff) - Math.abs(b.diff));
+  else if (filter === 'winning') list = list.filter(r => r.diff > 0).sort((a, b) => a.diff - b.diff);   // closest wins first
   else if (filter === 'losing') list = list.filter(r => r.diff < 0).sort((a, b) => b.diff - a.diff);
   else if (filter === 'playoffs') list = list.filter(r => r.bracket === 'playoff');
   const shownList = all || wide ? list : list.slice(0, 8);
@@ -118,7 +119,7 @@ function TodayHome({ tab, me, username, week, onWeek, onSettings, onOpen, onOpen
       e('h2', { className: 'sec-h' }, 'Scoreboard'),
       e('span', { style: { fontSize: 12, color: 'var(--text3)' } }, wr && wr.data ? `${rows.length} games` : '')),
     e('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', padding: wide ? '0 0 10px' : '0 14px 10px' } },
-      pill('closest', 'Closest'), pill('losing', 'Losing'), pill('playoffs', 'Playoffs'), pill('all', `All${rows.length ? ` ${rows.length}` : ''}`),
+      pill('closest', 'Closest'), pill('winning', 'Winning'), pill('losing', 'Losing'), pill('playoffs', 'Playoffs'), pill('all', `All${rows.length ? ` ${rows.length}` : ''}`),
       e('label', { htmlFor: 'sbq', style: { position: 'absolute', left: -9999 } }, 'Find a league or player'),
       e('input', { id: 'sbq', className: 'field', value: q, onChange: ev => setQ(ev.target.value), placeholder: 'Find a league or player',
         style: { flex: wide ? '0 1 260px' : '1 1 100%', marginLeft: wide ? 'auto' : 0, padding: '9px 12px', fontSize: 16 } })),

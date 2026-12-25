@@ -14,10 +14,10 @@ players_cache = TTLCache(maxsize=1, ttl=86400)
 leagues_cache = TTLCache(maxsize=100, ttl=300)
 
 # Rosters — cache 3 minutes (changes during waiver/trade)
-rosters_cache = TTLCache(maxsize=500, ttl=180)
+rosters_cache = TTLCache(maxsize=1000, ttl=180)
 
 # League users — cache 10 minutes
-league_users_cache = TTLCache(maxsize=500, ttl=600)
+league_users_cache = TTLCache(maxsize=1000, ttl=600)
 
 # Projections — cache 30 minutes
 projections_cache = TTLCache(maxsize=50, ttl=1800)
@@ -26,7 +26,11 @@ projections_cache = TTLCache(maxsize=50, ttl=1800)
 stats_cache = TTLCache(maxsize=50, ttl=300)
 
 # Matchups — cache 2 minutes
-matchups_cache = TTLCache(maxsize=200, ttl=120)
+matchups_cache = TTLCache(maxsize=1500, ttl=120)
+
+# Playoff brackets — 10 minutes; league transactions (waivers, drops) — 5 minutes
+bracket_cache = TTLCache(maxsize=600, ttl=600)
+transactions_cache = TTLCache(maxsize=1200, ttl=300)
 
 # Trending adds/drops — 10 minutes
 trending_cache = TTLCache(maxsize=10, ttl=600)

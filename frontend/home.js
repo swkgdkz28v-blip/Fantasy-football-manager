@@ -64,8 +64,9 @@ function TodayHome({ tab, me, username, week, onWeek, onSettings, onOpen, onOpen
   const [filter, setFilter] = useState(() => store.get('sb.filter', 'closest'));
   const [q, setQ] = useState('');
   const [all, setAll] = useState(false);
-  // load the scoreboard first, then the Needs-you sources, one after another so the server isn't hit with five big runs at once
-  useEffect(() => { let off = false; (async () => { for (const id of HOME_SOURCES) { if (off) return; try { await ensure(id); } catch (_) {} } })(); return () => { off = true; }; }, [week, username]);
+  // load the scoreboard and the Needs-you sources together (the server shares one capped connection pool,
+  // so five screens at once still means at most a dozen Sleeper requests in flight)
+  useEffect(() => { HOME_SOURCES.forEach(id => { try { const p = ensure(id); if (p && p.catch) p.catch(() => {}); } catch (_) {} }); }, [week, username]);
   const wr = data('week-record'), opt = data('optimal'), inj = data('injured'), wav = data('waivers'), drp = data('recent-drops');
   const rows = ((wr && wr.data && wr.data.results) || []).map(sbRow);
   const winning = rows.filter(r => r.kind === 'w').length, losing = rows.filter(r => r.kind === 'l').length;

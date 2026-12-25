@@ -4902,7 +4902,7 @@ async def get_state():
 async def get_me(req: UserRequest):
     """Validates a username and returns display name, avatar and league count for the header."""
     try:
-        user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
+        user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username, warm=False)
     except Exception:
         raise HTTPException(status_code=404, detail=f"Sleeper user '{req.username}' not found.")
     if not user or not user.get("user_id"):

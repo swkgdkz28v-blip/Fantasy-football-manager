@@ -6,11 +6,55 @@ BASE_URL = "https://api.sleeper.app/v1"
 PROJ_URL = "https://api.sleeper.app/projections/nfl"
 STATS_URL = "https://api.sleeper.app/stats/nfl"
 
-async def _get(url: str) -> dict | list:
-    async with httpx.AsyncClient(timeout=30) as client:
+# One shared connection pool to Sleeper (reused connections instead of a new TLS handshake per request),
+# a cap on how many requests run at once (so ~100 leagues are fetched in parallel without hammering Sleeper),
+# and de-duplication: if two screens ask for the same URL at the same moment, it's fetched once.
+_client: httpx.AsyncClient | None = None
+_sem: asyncio.Semaphore | None = None
+_inflight: dict = {}
+MAX_PARALLEL = 12
+# Sleeper asks apps to stay under 1,000 calls a minute or risk an IP block. Keep a margin: at most 900 in any
+# rolling 60 seconds. A normal Today load is well under that; only rapid repeated refreshes would ever wait here.
+PER_MINUTE = 900
+_stamps: list = []
+
+async def _rate_gate():
+    import time
+    while True:
+        now = time.monotonic()
+        while _stamps and now - _stamps[0] > 60:
+            _stamps.pop(0)
+        if len(_stamps) < PER_MINUTE:
+            _stamps.append(now)
+            return
+        await asyncio.sleep(min(1.0, 60 - (now - _stamps[0]) + 0.05))
+
+def _pool():
+    global _client, _sem
+    if _client is None or _client.is_closed:
+        _client = httpx.AsyncClient(timeout=30, limits=httpx.Limits(max_connections=MAX_PARALLEL + 4, max_keepalive_connections=MAX_PARALLEL + 4))
+    if _sem is None:
+        _sem = asyncio.Semaphore(MAX_PARALLEL)
+    return _client, _sem
+
+async def _http_get(url: str):
+    client, sem = _pool()
+    async with sem:
+        await _rate_gate()
         r = await client.get(url)
         r.raise_for_status()
         return r.json()
+
+async def _get(url: str) -> dict | list:
+    fut = _inflight.get(url)
+    if fut is not None:
+        return await asyncio.shield(fut)
+    fut = asyncio.ensure_future(_http_get(url))
+    _inflight[url] = fut
+    try:
+        return await fut
+    finally:
+        _inflight.pop(url, None)
 
 # ── USER ──────────────────────────────────────────────────────────────────────
 
@@ -106,7 +150,10 @@ async def get_matchups(league_id: str, week: int) -> list:
     cached = get_cached(matchups_cache, key)
     if cached is not None:
         return cached
-    data = await _get(f"{BASE_URL}/league/{league_id}/matchups/{week}")
+    try:
+        data = await _get(f"{BASE_URL}/league/{league_id}/matchups/{week}")
+    except Exception:
+        return []
     return set_cached(matchups_cache, key, data or [])
 
 # ── TRADED PICKS ──────────────────────────────────────────────────────────────
@@ -121,11 +168,16 @@ async def get_traded_picks(league_id: str) -> list:
 
 async def get_bracket(league_id: str, kind: str = "winners") -> list:
     """Sleeper playoff bracket rows {r, m, t1, t2, w, l, p?, t1_from?, t2_from?}; [] before it exists."""
+    key = f"{league_id}/{kind}"
+    cached = get_cached(bracket_cache, key)
+    if cached is not None:
+        return cached
     try:
         data = await _get(f"{BASE_URL}/league/{league_id}/{kind}_bracket")
-        return data if isinstance(data, list) else []
+        data = data if isinstance(data, list) else []
     except Exception:
         return []
+    return set_cached(bracket_cache, key, data)
 
 # ── DRAFTS ────────────────────────────────────────────────────────────────────
 
@@ -252,10 +304,16 @@ async def get_trending(kind: str = "add", hours: int = 24, limit: int = 50) -> l
 # ── TRANSACTIONS ──────────────────────────────────────────────────────────────
 
 async def get_transactions(league_id: str, week: int) -> list:
+    key = f"{league_id}/{week}"
+    cached = get_cached(transactions_cache, key)
+    if cached is not None:
+        return cached
     try:
-        return await _get(f"{BASE_URL}/league/{league_id}/transactions/{week}")
+        data = await _get(f"{BASE_URL}/league/{league_id}/transactions/{week}")
+        data = data if isinstance(data, list) else []
     except Exception:
         return []
+    return set_cached(transactions_cache, key, data)
 
 # ── HELPERS ───────────────────────────────────────────────────────────────────
 
@@ -291,10 +349,26 @@ def build_stats_map(stats_array: list) -> dict:
             stats_map[str(pid)] = entry.get("stats") or {}
     return stats_map
 
-async def get_user_context(username: str) -> tuple[dict, dict, str, int, list, dict]:
+async def warm_leagues(leagues: list, week: int):
+    """Fetch every league's rosters, users, this week's matchups (and brackets in the playoffs) at once (capped by MAX_PARALLEL),
+    so the per-league loops in the analysis screens read them from cache instead of waiting one by one."""
+    jobs = []
+    for lg in leagues:
+        lid = lg.get("league_id")
+        if not lid:
+            continue
+        jobs += [get_rosters(lid), get_league_users(lid), get_matchups(lid, week)]
+        pws = int((lg.get("settings") or {}).get("playoff_week_start") or 0)
+        if pws and week >= pws:                    # playoff weeks: most screens read the brackets too
+            jobs += [get_bracket(lid, "winners"), get_bracket(lid, "losers")]
+    if jobs:
+        await asyncio.gather(*jobs, return_exceptions=True)
+
+async def get_user_context(username: str, warm: bool = True) -> tuple[dict, dict, str, int, list, dict]:
     """
     Fetch all common context in parallel:
     Returns: (user, nfl_state, season, current_week, leagues, players_db)
+    warm=True also pre-fetches every league's rosters / users / this week's matchups in parallel.
     """
     user, nfl_state = await asyncio.gather(
         get_user(username),
@@ -308,6 +382,8 @@ async def get_user_context(username: str) -> tuple[dict, dict, str, int, list, d
         get_leagues(user_id, season),
         get_players()
     )
+    if warm:
+        await warm_leagues(leagues, current_week)
     return user, nfl_state, season, current_week, leagues, players_db
 
 

@@ -11,10 +11,13 @@ function sbRow(r) {
   const me = final ? (r.my_actual ?? r.my_exp) : r.my_exp, them = final ? (r.opp_actual ?? r.opp_exp) : r.opp_exp;
   const diff = (me || 0) - (them || 0);
   const kind = final ? (r.actual_won ? 'w' : r.actual_tied ? 'c' : 'l') : Math.abs(diff) < 5 ? 'c' : diff > 0 ? 'w' : 'l';
-  const color = kind === 'w' ? 'var(--accent)' : kind === 'l' ? 'var(--accent2)' : 'var(--accent3)';
+  // color always shows who's ahead (green you, red them); a game within 5 points also gets an orange "Within 5" tag
+  const ahead = final ? (r.actual_won ? 1 : r.actual_tied ? 0 : -1) : Math.sign(diff);
+  const color = ahead > 0 ? 'var(--accent)' : ahead < 0 ? 'var(--accent2)' : 'var(--accent3)';
+  const close = !final && Math.abs(diff) < 5;
   const status = final ? 'FINAL' : r.status === 'LIVE' ? `LIVE · ${r.my_left} LEFT` : 'PROJ';
   const stage = r.bracket === 'playoff' ? 'Playoffs · ' : r.bracket === 'consolation' ? 'Consolation · ' : '';
-  return { ...r, me, them, diff, kind, color, statusText: status, live: r.status === 'LIVE',
+  return { ...r, me, them, diff, kind, color, close, statusText: status, live: r.status === 'LIVE',
            pct: final ? (r.actual_won ? 100 : 0) : (r.exp_prob ?? r.win_prob ?? 50), sub: `${stage}vs ${r.opp_name}` };
 }
 const fmt1 = v => (v == null || isNaN(v)) ? '—' : Number(v).toFixed(1);
@@ -34,11 +37,12 @@ function ScoreCard({ r, myAvatar, onOpen }) {
       e(LeaguePic, { avatar: r.avatar, name: r.league, size: 28 }),
       e('div', { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' } },
         e('span', { style: { fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, r.league),
-        e('span', { style: { fontSize: 10, fontWeight: 800, letterSpacing: 0.5, color: r.live ? 'var(--accent4)' : 'var(--text3)' } }, r.statusText))),
+        e('span', { style: { fontSize: 10, fontWeight: 800, letterSpacing: 0.5, color: r.live ? 'var(--accent4)' : 'var(--text3)' } }, r.statusText,
+          r.close && e('span', { style: { color: 'var(--accent3)' } }, ' · WITHIN 5')))),
     e('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
       e(Pic, { src: avatarImg(r.my_avatar || myAvatar), name: 'Me', size: 28, dark: true }),
       e('span', { style: { flex: 1, fontSize: 13, fontWeight: 600 } }, 'You'),
-      e('span', { className: 'sb-score', style: { color: r.kind === 'c' ? 'var(--text)' : r.color } }, fmt1(r.me))),
+      e('span', { className: 'sb-score', style: { color: r.color } }, fmt1(r.me))),
     e('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
       e(Pic, { src: avatarImg(r.opp_avatar), name: r.opp_name, size: 28 }),
       e('span', { style: { flex: 1, minWidth: 0, fontSize: 13, color: 'var(--text2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, r.opp_name),
@@ -55,8 +59,9 @@ function ScoreRow({ r, onOpen }) {
       e('span', { style: { fontSize: 11, color: 'var(--text3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, r.sub),
       e('span', { className: 'sb-bar' }, e('div', { style: { width: `${r.pct}%`, background: r.color } }))),
     e('span', { style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2, minWidth: 96 } },
-      e('span', { className: 'sb-score', style: { color: r.kind === 'c' ? 'var(--text)' : r.color } }, `${fmt1(r.me)} – ${fmt1(r.them)}`),
-      e('span', { style: { fontSize: 10, fontWeight: 700, letterSpacing: 0.6, color: r.live ? 'var(--accent4)' : 'var(--text3)' } }, r.statusText)));
+      e('span', { className: 'sb-score', style: { color: r.color } }, `${fmt1(r.me)} – ${fmt1(r.them)}`),
+      e('span', { style: { fontSize: 10, fontWeight: 700, letterSpacing: 0.6, color: r.live ? 'var(--accent4)' : 'var(--text3)' } },
+        r.close && e('span', { style: { color: 'var(--accent3)' } }, 'WITHIN 5 · '), r.statusText)));
 }
 
 function TodayHome({ tab, me, username, week, onWeek, onSettings, onOpen, onOpenId, badgeFor, favorites, data, ensure, onHub }) {
@@ -202,7 +207,7 @@ function LeagueHub({ row, me, week, data, onBack, onOpenId }) {
       e('div', { style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 } },
         e(Pic, { src: avatarImg(r.my_avatar || (me && me.avatar)), name: 'Me', size: picSz, dark: true }),
         e('div', { style: { minWidth: 0 } }, e('div', { style: { fontSize: 12, fontWeight: 600, color: 'var(--text3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, r.team || 'You'),
-          e('div', { className: 'sb-score', style: { fontSize: bigFs, color: r.kind === 'w' ? 'var(--accent)' : r.kind === 'l' ? 'var(--accent2)' : 'var(--text)' } }, fmt1(r.me)))),
+          e('div', { className: 'sb-score', style: { fontSize: bigFs, color: r.color } }, fmt1(r.me)))),
       e('div', { style: { textAlign: 'center', gridColumn: wide ? 'auto' : '1 / -1', order: wide ? 0 : 3 } },
         e('div', { style: { fontSize: 10, fontWeight: 800, letterSpacing: 0.8, color: r.live ? 'var(--accent4)' : 'var(--text3)' } }, r.statusText),
         e('div', { style: { fontSize: 12, fontWeight: 700, marginTop: 2 } }, `${r.pct}% to win`),

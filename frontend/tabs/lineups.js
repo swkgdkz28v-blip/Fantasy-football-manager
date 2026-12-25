@@ -12,10 +12,40 @@ const doneCard = (r, idx, total, D) => e('div', { key: r.league, onClick: () => 
 const collapseBar = (r, D) => D.expanded(r) && D.isDone(r) && e('div', { onClick: () => D.expand(r), role: 'button',
   style: { fontSize: 12, fontWeight: 700, color: 'var(--text3)', textAlign: 'right', marginBottom: 6, cursor: 'pointer' } }, '⊘ Ignored · collapse ▴');
 
+// one-line summary of a league's moves: "Start Puka Nacua · bench Jaylen Waddle"
+const moveLine = r => {
+  if (r.lineup_only || !(r.moves || []).length) return (r.fa_upgrades || []).length ? `Free agent: ${r.fa_upgrades[0].fa.name} (+${r.fa_upgrades[0].gain})` : 'No lineup changes';
+  const st = r.moves.filter(m => m.type === 'start'), bn = r.moves.filter(m => m.type === 'bench'), mv = r.moves.filter(m => m.type === 'move');
+  const parts = [];
+  if (st.length) parts.push(`Start ${st.map(m => m.player.name).join(', ')}`);
+  if (bn.length) parts.push(`bench ${bn.map(m => m.player.name).join(', ')}`);
+  if (!parts.length && mv.length) parts.push(mv.map(m => `${m.player.name} → ${m.to_slot}`).join(', '));
+  return parts.join(' · ');
+};
+function FixRow({ r, idx, selected, onClick }) {
+  const gain = r.lineup_only ? (r.fa_gain ? `+${r.fa_gain}` : '') : `+${r.gain?.toFixed(1)}`;
+  const firstStart = (r.moves || []).find(m => m.type === 'start');
+  return e('button', { className: 'sb-row', onClick, 'aria-pressed': !!selected,
+      style: { background: selected ? '#f2f6ff' : undefined, borderLeft: `4px solid ${selected ? 'var(--accent4)' : 'transparent'}` } },
+    e('span', { style: { fontFamily: 'Bebas Neue', fontSize: 20, color: '#8a94a6', minWidth: 20, textAlign: 'center' } }, idx + 1),
+    firstStart ? e(PlayerPic, { p: firstStart.player, size: 36 }) : e(LeaguePic, { avatar: r.avatar, name: r.league, size: 36 }),
+    e('span', { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 } },
+      e('span', { style: { fontSize: 14, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, r.league),
+      e('span', { style: { fontSize: 12, color: 'var(--text3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, moveLine(r))),
+    gain && e('span', { style: { fontFamily: 'Bebas Neue', fontSize: 20, color: r.lineup_only ? 'var(--accent4)' : 'var(--accent)', background: r.lineup_only ? '#e6efff' : '#e3f6ee', borderRadius: 8, padding: '1px 8px' } }, gain));
+}
 function OptimalLineupView({ data }) {
   const D = useDone('optimal', data?.week, r => (r.moves || []).map(m => `${m.type}:${m.player?.id}`));
+  const wide = useWide();
+  const [openSet, setOpenSet] = useState(() => new Set());
+  const [sel, setSel] = useState(null);
   if (!data) return null;
   const total = (data.results?.length || 0) + (data.optimal_leagues?.length || 0);
+  const keyOf = r => r.league_id || r.league;
+  const visible = (data.results || []).filter(r => D.show(r) && !D.collapsed(r));
+  const firstOpen = visible[0] && keyOf(visible[0]);
+  const isOpen = r => openSet.has(keyOf(r)) || (openSet.size === 0 && keyOf(r) === firstOpen);
+  const toggle = r => setOpenSet(prev => { const n = new Set(prev.size === 0 && firstOpen ? [firstOpen] : prev); const k = keyOf(r); n.has(k) ? n.delete(k) : n.add(k); if (n.size === 0) n.add('__none__'); return n; });
   return e('div', null,
     e('div', { className: 'stat-row' },
       e(StatTile, { value: total, label: 'Leagues', color: 'var(--text2)' }),
@@ -24,10 +54,32 @@ function OptimalLineupView({ data }) {
       e(StatTile, { value: data.summary?.have_fa_upgrades ?? 0, label: 'FA Upgrades', color: 'var(--accent4)' })
     ),
     e(DoneBar, { D, rows: data.results || [] }),
-    data.results?.map((r, idx) => !D.show(r) ? null : D.collapsed(r)
+    wide && (data.results || []).length > 0 ? e('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 380px) minmax(0, 1fr)', gap: 16, alignItems: 'start' } },
+      e('div', { className: 'sb-list', style: { margin: 0 } },
+        (data.results || []).map((r, idx) => !D.show(r) ? null : D.collapsed(r) ? e('div', { key: keyOf(r), style: { padding: '6px 8px 0' } }, doneCard(r, idx, data.results.length, D))
+          : e(FixRow, { key: keyOf(r), r, idx, selected: keyOf(r) === (sel || firstOpen), onClick: () => setSel(keyOf(r)) }))),
+      e('div', { style: { position: 'sticky', top: 70 } },
+        (() => { const k = sel || firstOpen; const idx = (data.results || []).findIndex(r => keyOf(r) === k); return idx >= 0 ? detail(data.results[idx], idx) : e('div', { className: 'empty' }, 'Every league is handled.'); })()))
+    : data.results?.map((r, idx) => !D.show(r) ? null : D.collapsed(r)
       ? doneCard(r, idx, data.results.length, D)
-      : e(Card, { key: r.league, borderColor: D.changed(r) ? 'var(--accent3)' : r.lineup_only ? 'var(--accent4)' : undefined },
+      : isOpen(r) ? e('div', { key: keyOf(r) }, detail(r, idx, () => toggle(r)))
+      : e('div', { key: keyOf(r), className: 'sb-list', style: { margin: '0 0 8px' } }, e(FixRow, { r, idx, onClick: () => toggle(r) }))),
+    data.results?.length > 0 && e('div', { style: { fontSize: 10, color: 'var(--text3)', margin: '10px 0' } },
+      data.weeks_completed > 0
+        ? `Lineup ranked on week projections (actual points once a player has played). Season average ± std dev per game played (${data.weeks_completed} week${data.weeks_completed === 1 ? '' : 's'} of stats) shown for reference.`
+        : 'Lineup ranked on week projections. No completed weeks yet, so no season averages.'),
+    data.optimal_leagues?.length > 0 && e(Card, { borderColor: 'var(--accent)' },
+      e('div', { style: { fontSize: 11, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--accent)', marginBottom: 8 } }, `✅ Already Optimal (${data.optimal_leagues.length})`),
+      data.optimal_leagues.map(l => e('div', { key: l.league, style: { display: 'flex', justifyContent: 'space-between', padding: '5px 0', borderBottom: '1px solid var(--border)', fontSize: 12 } },
+        e('span', null, l.league, l.team ? e('span', { style: { color: 'var(--text3)', fontSize: 10 } }, ` · ${l.team}`) : null),
+        e('span', { style: { fontWeight: 700, color: 'var(--accent)' } }, `${l.pts} pts`)
+      ))
+    )
+  );
+  function detail(r, idx, onCollapse) {
+    return e(Card, { key: r.league, borderColor: D.changed(r) ? 'var(--accent3)' : r.lineup_only ? 'var(--accent4)' : undefined },
       collapseBar(r, D),
+      onCollapse && !D.isDone(r) && e('button', { onClick: onCollapse, style: { float: 'right', marginLeft: 8, fontSize: 12, fontWeight: 700, color: 'var(--text3)', background: 'none', border: 'none', cursor: 'pointer', minHeight: 32 } }, 'collapse ▴'),
       D.changed(r) && e(ChangedNote),
       e('div', { className: 'card-header' },
         e('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 } },
@@ -76,20 +128,8 @@ function OptimalLineupView({ data }) {
           ),
           e('span', { className: 'player-pts', style: { color: ptColor } }, p.pts)
         );
-      }))
-    )),
-    data.results?.length > 0 && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginBottom: 10 } },
-      data.weeks_completed > 0
-        ? `Lineup ranked on week projections (actual points once a player has played). Season average ± std dev per game played (${data.weeks_completed} week${data.weeks_completed === 1 ? '' : 's'} of stats) shown for reference.`
-        : 'Lineup ranked on week projections. No completed weeks yet, so no season averages.'),
-    data.optimal_leagues?.length > 0 && e(Card, { borderColor: 'var(--accent)' },
-      e('div', { style: { fontSize: 11, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--accent)', marginBottom: 8 } }, `✅ Already Optimal (${data.optimal_leagues.length})`),
-      data.optimal_leagues.map(l => e('div', { key: l.league, style: { display: 'flex', justifyContent: 'space-between', padding: '5px 0', borderBottom: '1px solid var(--border)', fontSize: 12 } },
-        e('span', null, l.league, l.team ? e('span', { style: { color: 'var(--text3)', fontSize: 10 } }, ` · ${l.team}`) : null),
-        e('span', { style: { fontWeight: 700, color: 'var(--accent)' } }, `${l.pts} pts`)
-      ))
-    )
-  );
+      })));
+  }
 }
 
 // ── UPGRADE RECS VIEW ─────────────────────────────────────────────────────────
@@ -491,7 +531,7 @@ function KDefLeaguesView({ data }) {
 FF.tab({ id: 'lineups', label: 'Lineups', icon: '⚡', groups: [
   { label: 'Set your lineups', features: [
     { id: 'optimal', title: 'Optimal Lineup', sub: 'Bench, free agent and taxi upgrades', icon: '⚡', tint: 'green',
-      endpoint: '/analysis/optimal-lineup', view: OptimalLineupView, badge: d => cnt((d.results || []).length, 'orange') },
+      endpoint: '/analysis/optimal-lineup', view: OptimalLineupView, wide: 'own', badge: d => cnt((d.results || []).length, 'orange') },
     { id: 'upgrade', title: 'Upgrade Recs', sub: 'Ranked on floor (projection vs average)', icon: '🔼', tint: 'blue',
       endpoint: '/analysis/upgrade-recommendations', view: UpgradeRecsView,
       badge: d => cnt((d.results || []).filter(r => r.moves && r.moves.length).length, 'orange') },

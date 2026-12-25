@@ -690,7 +690,8 @@ async def get_week_record(req: WeekRequest):
             proj_total = exp_total = 0.0
             pre = live = final = 0
             rows = []
-            for pid in (m.get("starters") or []):
+            slots = [x for x in league.get("roster_positions", []) if x not in ("BN", "IR", "TAXI")]
+            for si, pid in enumerate(m.get("starters") or []):
                 pid = str(pid)
                 if not pid or pid == "0":
                     continue
@@ -712,7 +713,8 @@ async def get_week_record(req: WeekRequest):
                 else:
                     used, left = proj, proj; pre += 1
                 proj_total += proj; exp_total += used
-                rows.append({"name": player_name(p) or pid, "position": p.get("position"), "team": p.get("team"),
+                rows.append({"id": pid, "slot": slots[si] if si < len(slots) else "", "name": player_name(p) or pid,
+                             "position": p.get("position"), "team": p.get("team"), "injury_status": p.get("injury_status"),
                              "state": state, "proj": round(proj, 1), "actual": round(actual, 2), "used": round(used, 1)})
             return {"proj": round(proj_total, 2), "exp": round(exp_total, 2), "banked": round(sum(r["actual"] for r in rows), 2),
                     "pre": pre, "live": live, "final": final, "players": rows}
@@ -742,7 +744,9 @@ async def get_week_record(req: WeekRequest):
         _mu = user_lookup.get(user_id)
         my_team_name = (_mu or {}).get("metadata", {}).get("team_name") or user.get("display_name", "")
         results.append({
-            "league": league["name"], "team": my_team_name, "opp_name": opp_name,
+            "league": league["name"], "league_id": league["league_id"], "avatar": league.get("avatar"),
+            "my_avatar": (_mu or {}).get("avatar"), "opp_avatar": (opp_user or {}).get("avatar"),
+            "team": my_team_name, "opp_name": opp_name,
             "my_proj": me["proj"], "opp_proj": opp["proj"], "proj_win": proj_win, "win_prob": win_prob,
             "my_exp": my_exp, "opp_exp": opp_exp, "exp_win": exp_win, "exp_prob": exp_prob,
             "flipped": (round(me["proj"], 1) != round(opp["proj"], 1)) and (round(my_exp, 1) != round(opp_exp, 1)) and proj_win != exp_win,
@@ -1215,7 +1219,7 @@ async def get_optimal_lineup(req: UserRequest):
         if (gain < 0.5 or not moves) and not fa_upgrades:
             optimal_leagues.append({"league_id": league["league_id"], "league": league["name"], "team": my_team_name, "pts": current_pts})
         else:
-            results.append({"league_id": league["league_id"],
+            results.append({"league_id": league["league_id"], "avatar": league.get("avatar"),
                 "league": league["name"], "team": my_team_name,
                 "optimal_pts": optimal_pts, "current_pts": current_pts, "gain": gain,
                 "lineup": [{"slot": s["slot"], "player": s["optimal"], "locked": s["locked"]} for s in lineup],
@@ -1228,7 +1232,8 @@ async def get_optimal_lineup(req: UserRequest):
 
     return {"week": week, "weeks_completed": weeks_completed, "results": results, "optimal_leagues": optimal_leagues,
             "summary": {"leagues": len(results) + len(optimal_leagues), "need_lineup_changes": sum(1 for r in results if not r["lineup_only"]),
-                        "have_fa_upgrades": sum(1 for r in results if r["fa_upgrades"]), "already_optimal": len(optimal_leagues)}}
+                        "have_fa_upgrades": sum(1 for r in results if r["fa_upgrades"]), "already_optimal": len(optimal_leagues),
+                        "lineup_gain": round(sum(r["gain"] for r in results if not r["lineup_only"]), 1)}}
 
 # ── MY POSITION NEEDS ─────────────────────────────────────────────────────────
 

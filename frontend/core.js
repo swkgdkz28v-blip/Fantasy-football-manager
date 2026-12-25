@@ -37,6 +37,51 @@ function PosBadge({ pos }) {
   return e('span', { className: `pos ${POS_CLASS(pos)}` }, pos);
 }
 
+// ── PICTURES: player headshots and league/team avatars from Sleeper; initials when there's no picture ──
+const SLEEPER_IMG = 'https://sleepercdn.com';
+const SMALL_WORDS = new Set(['of', 'the', 'and', 'a', 'an', 'in', 'on', 'for', 'jr', 'sr', 'ii', 'iii']);
+// people: first + last name ("A.J. Brown" → AB); leagues/teams: first two real words ("Bear Down and Bombs Away" → BD)
+const initialsOf = (n, person) => {
+  const w = String(n || '?').replace(/[^A-Za-z0-9' ]/g, ' ').split(/\s+/).filter(x => x && !SMALL_WORDS.has(x.toLowerCase()));
+  if (!w.length) return '?';
+  return (person && w.length > 1 ? w[0][0] + w[w.length - 1][0] : w.slice(0, 2).map(x => x[0]).join('')).toUpperCase();
+};
+const PIC_TINTS = [['#e6efff', '#0b5fff'], ['#efebff', '#5b3fd1'], ['#e3f6ee', '#0a8f5b'], ['#fff2df', '#c26a00'], ['#fcebeb', '#d33a3a'], ['#e8f6fb', '#1b7fa8']];
+const tintFor = k => { let h = 0; for (const c of String(k || '')) h = (h * 31 + c.charCodeAt(0)) | 0; return PIC_TINTS[Math.abs(h) % PIC_TINTS.length]; };
+const playerImg = id => (id && /^\d+$/.test(String(id))) ? `${SLEEPER_IMG}/content/nfl/players/thumb/${id}.jpg` : null;
+const avatarImg = a => a ? `${SLEEPER_IMG}/avatars/thumbs/${a}` : null;
+function Pic({ src, name, size = 36, round = true, dark, person }) {
+  const [bad, setBad] = useState(false);
+  const [bg, fg] = dark ? ['#0e1726', '#ffffff'] : tintFor(name);
+  return e('span', { className: 'pic', 'aria-hidden': true, style: { width: size, height: size, borderRadius: round ? '50%' : Math.round(size * 0.28),
+      background: src && !bad ? '#eef1f5' : bg, color: fg, fontSize: Math.max(10, Math.round(size * 0.34)) } },
+    src && !bad ? e('img', { src, alt: '', loading: 'lazy', onError: () => setBad(true) }) : initialsOf(name, person));
+}
+const PlayerPic = ({ p, size }) => e(Pic, { src: playerImg(p && (p.id || p.player_id)), name: p && p.name, size, person: true });
+const LeaguePic = ({ avatar, name, size }) => e(Pic, { src: avatarImg(avatar), name, size, round: false });
+
+// iPad landscape / desktop: side menu and wider layouts
+const WIDE_Q = '(min-width: 900px)';
+function useWide() {
+  const [w, setW] = useState(() => !!(window.matchMedia && window.matchMedia(WIDE_Q).matches));
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const m = window.matchMedia(WIDE_Q), f = () => setW(m.matches);
+    m.addEventListener ? m.addEventListener('change', f) : m.addListener(f);
+    return () => { m.removeEventListener ? m.removeEventListener('change', f) : m.removeListener(f); };
+  }, []);
+  return w;
+}
+const TAB_ICON_D = {
+  today: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z', lineups: 'M4 6h16M4 12h16M4 18h10',
+  roster: 'M16 19v-1a4 4 0 0 0-8 0v1M12 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  playoffs: 'M8 4h8v5a4 4 0 0 1-8 0zM12 13v4M8 20h8M8 6H5a3 3 0 0 0 3 3M16 6h3a3 3 0 0 1-3 3',
+  dynasty: 'M4 19h16M6 16V9M10 16V5M14 16v-6M18 16V8', draft: 'M5 4h14v16H5zM9 8h6M9 12h6M9 16h3',
+  leagues: 'M4 5h16v4H4zM4 11h16v4H4zM4 17h16', more: 'M5 12h.01M12 12h.01M19 12h.01',
+};
+const TabIcon = ({ id }) => e('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: id === 'more' ? 3.2 : 2,
+  strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, e('path', { d: TAB_ICON_D[id] || TAB_ICON_D.more }));
+
 function Tag({ color, children }) {
   return e('span', { className: `tag tag-${color}` }, children);
 }
@@ -68,6 +113,7 @@ function BarRow({ label, score, color, maxScore = 5 }) {
 function PlayerRow({ player, showYtd }) {
   const ptColor = player.pts >= 20 ? 'var(--accent)' : player.pts >= 10 ? 'var(--text2)' : 'var(--accent2)';
   return e('div', { className: 'player-row' },
+    e(PlayerPic, { p: player, size: 28 }),
     e(PosBadge, { pos: player.position }),
     e('span', { className: 'player-name' }, player.name),
     e('span', { className: 'player-team' }, player.team),
@@ -117,6 +163,7 @@ function MovesList({ moves, ptsKey = 'pts', subKey, title = '🔄 Moves To Make'
         // line 1: action + player
         e('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 } },
           e('span', { style: { fontSize: 11, fontWeight: 800, color: st.color, padding: '2px 7px', border: `1px solid ${st.color}`, borderRadius: 5, whiteSpace: 'nowrap' } }, `${st.icon} ${v[m.type]}`),
+          e(PlayerPic, { p, size: 34 }),
           e(PosBadge, { pos: p.position }),
           e('span', { style: { fontSize: 15, fontWeight: 700, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.name)
         ),
@@ -163,7 +210,10 @@ const FF = {
     return null;
   },
 };
-const TAB_ORDER = ['today', 'lineups', 'roster', 'dynasty', 'draft', 'leagues'];
+const TAB_ORDER = ['today', 'lineups', 'roster', 'playoffs', 'dynasty', 'draft', 'leagues', 'more'];
+const TABS_PHONE = ['today', 'lineups', 'roster', 'playoffs', 'more'];          // Dynasty, Draft and Leagues live under More on a phone
+const TABS_WIDE = ['today', 'lineups', 'roster', 'playoffs', 'dynasty', 'draft', 'leagues'];
+const UNDER_MORE = ['dynasty', 'draft', 'leagues'];
 // Badge helper for tab files: count → coloured pill on the list row (only after the feature has run this session)
 const cnt = (n, color) => n == null ? null : (n === 0 ? { n: '✓', color: 'green' } : { n, color });
 
@@ -293,7 +343,7 @@ function DoneBar({ D, rows }) {
   const chip = (v, label, count) => e('button', { key: v, onClick: () => D.setView(v), style: { flex: 1, padding: '6px 4px', fontSize: 12, fontWeight: 700, borderRadius: 8, whiteSpace: 'nowrap',
     border: `1px solid ${D.view === v ? 'var(--accent)' : 'var(--border)'}`, background: D.view === v ? 'var(--surface2)' : 'transparent', color: D.view === v ? 'var(--text)' : 'var(--text3)' } },
     `${label} ${count}`);
-  return e('div', { style: { margin: '0 0 10px' } },
+  return e('div', { className: 'span-all', style: { margin: '0 0 10px' } },
     (ig + ch > 0) && e('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 } },
       e('div', { style: { flex: 1, fontSize: 12, fontWeight: 700, color: 'var(--text2)' } },
         `${todo} to do · ⊘ ${ig} ignored`,
@@ -479,7 +529,8 @@ function FeatureScreen({ f, week, entry, input, setInput, onRun, onBack, isFav, 
       e('button', { className: 'secondary', style: { marginTop: 10 }, onClick: onRun }, 'Try again'));
     if (!entry.data) return null;
     return e(ViewBoundary, { onRun, stamp: entry.at || entry.data },
-      View ? e(View, { data: entry.data, ...(f.viewProps || {}) }) : e(GenericView, { data: entry.data }));
+      e('div', { className: `view-body${f.wide === 'own' ? '' : ' flow'}` },
+        View ? e(View, { data: entry.data, ...(f.viewProps || {}) }) : e(GenericView, { data: entry.data })));
   };
   return e('div', null,
     e('div', { className: 'nav-header' },
@@ -506,19 +557,25 @@ function TabRoot({ tab, me, username, week, onWeek, onSettings, onOpen, badgeFor
   const favFeatures = tab.id === 'today' ? favorites.map(id => FF.feature(id)).filter(f => f && shown(f)) : [];
   return e('div', null,
     e('div', { className: 'big-header' },
-      e('div', { className: 'big-title' }, tab.label),
+      e('div', null,
+        e('div', { className: 'big-kicker' }, `Week ${week}${me ? ` · ${me.leagues} leagues` : ''}`),
+        e('h1', { className: 'big-title' }, tab.label)),
       e(Avatar, { me, username, onClick: onSettings })),
     e('div', { className: 'chips' },
       e('button', { className: 'chip on', onClick: onWeek }, `Week ${week} ▾`),
-      me && e('div', { className: 'chip' }, `${me.leagues} leagues`),
       me && e('div', { className: 'chip' }, me.display_name)),
+    e(FeatureGroups, { tab, favFeatures, shown, badgeFor, onOpen }),
+    e('div', { className: 'version' }, `Fantasy Manager ${APP_VERSION}`));
+}
+
+function FeatureGroups({ tab, favFeatures = [], shown, badgeFor, onOpen }) {
+  return e('div', { className: 'tabroot-groups' },
     favFeatures.length > 0 && e('div', null,
       e('div', { className: 'group-label' }, '★ Favorites'),
       e('div', { className: 'group' }, favFeatures.map(f => e(FeatureRow, { key: f.id, f, badge: badgeFor(f), onOpen })))),
     tab.groups.map(g => ({ ...g, features: g.features.filter(shown) })).filter(g => g.features.length).map(g => e('div', { key: g.label },
       e('div', { className: 'group-label' }, g.label),
-      e('div', { className: 'group' }, g.features.map(f => e(FeatureRow, { key: f.id, f, badge: badgeFor(f), onOpen }))))),
-    e('div', { className: 'version' }, `Fantasy Manager ${APP_VERSION}`));
+      e('div', { className: 'group' }, g.features.map(f => e(FeatureRow, { key: f.id, f, badge: badgeFor(f), onOpen }))))));
 }
 
 function Welcome({ onSave }) {
@@ -556,7 +613,14 @@ function App() {
   const [results, setResults] = useState({});              // resultKey -> { loading, data, error, at }
   const [favorites, setFavorites] = useState(() => store.get('favorites', []));
   const [sheet, setSheet] = useState(null);                // 'week' | 'settings' | null
+  const [hub, setHub] = useState(null);                    // one-league page: a scoreboard row
   const scrollMemo = useRef({});
+  const resultsRef = useRef({});
+  resultsRef.current = results;
+  const wide = useWide();
+  const tabIds = wide ? TABS_WIDE : TABS_PHONE;
+  // which visible tab a stored tab id lands on (Dynasty/Draft/Leagues sit under More on a phone)
+  const visibleTab = id => tabIds.includes(id) ? id : (!wide && UNDER_MORE.includes(id)) ? 'more' : (wide && id === 'more') ? 'dynasty' : 'today';
 
   // Current NFL week, once
   useEffect(() => {
@@ -571,7 +635,11 @@ function App() {
   useEffect(() => { store.set('tab', tab); }, [tab]);
   // Phone/browser back closes the open feature
   useEffect(() => {
-    const onPop = () => setOpen(o => ({ ...o, [tab]: null }));
+    const onPop = () => {
+      if (hubRef.current) { setHub(null); return; }
+      setOpen(o => ({ ...o, [visibleTab(tab)]: null }));
+      if (returnTo.current) { const back = returnTo.current; returnTo.current = null; setTab(back.tab); if (back.hub) setHub(back.hub); }
+    };
     window.addEventListener('popstate', onPop);
     // A feature (Refresh Leagues) can ask the whole app to drop its saved results and re-read the account
     const onRefreshed = ev => {
@@ -583,6 +651,9 @@ function App() {
     return () => { window.removeEventListener('popstate', onPop); window.removeEventListener('ff:leagues-refreshed', onRefreshed); };
   }, [tab, username]);
 
+  const hubRef = useRef(null);
+  const returnTo = useRef(null);       // where Back goes after a feature was opened from Today or a league page
+  hubRef.current = hub;
   const saveUsername = async name => {
     const info = await API.post('/me', { username: name });   // throws a readable error if unknown
     store.set('username', name); setUsername(name); setMe(info); setResults({});
@@ -604,9 +675,10 @@ function App() {
     }
   }, [username, week]);
 
-  const openFeature = f => {
-    scrollMemo.current[tab] = window.scrollY;
-    setOpen(o => ({ ...o, [tab]: f.id }));
+  const openFeature = (f, inTab) => {
+    const t = inTab || visibleTab(tab);
+    scrollMemo.current[t] = window.scrollY;
+    setOpen(o => ({ ...o, [t]: f.id }));
     try { window.history.pushState({ ff: f.id }, ''); } catch (_) {}
     window.scrollTo(0, 0);
     if (!f.needs) {
@@ -618,15 +690,41 @@ function App() {
     }
   };
   const closeFeature = () => {
-    if (window.history.state && window.history.state.ff) { window.history.back(); }
-    else setOpen(o => ({ ...o, [tab]: null }));
-    const y = scrollMemo.current[tab] || 0;
+    const t = visibleTab(tab);
+    if (window.history.state && window.history.state.ff) { window.history.back(); return; }
+    setOpen(o => ({ ...o, [t]: null }));
+    if (returnTo.current) { const back = returnTo.current; returnTo.current = null; setTab(back.tab); if (back.hub) setHub(back.hub); }
+    const y = scrollMemo.current[t] || 0;
     setTimeout(() => window.scrollTo(0, y), 0);
   };
   const switchTab = id => {
-    if (id === tab && open[id]) { closeFeature(); return; }    // tap active tab = back to its list
+    returnTo.current = null;
+    if (hub) { setHub(null); }
+    if (id === visibleTab(tab) && open[id]) { closeFeature(); return; }    // tap active tab = back to its list
     setTab(id); window.scrollTo(0, 0);
   };
+  // the tab a feature belongs to, as shown right now
+  const tabOfFeature = fid => { const f = FF.feature(fid); return f ? visibleTab(f.tabId) : 'today'; };
+  // open any feature from anywhere (Today tiles, league page); input fills its league/player box
+  const openById = (fid, inputText) => {
+    const f = FF.feature(fid); if (!f) return;
+    if (inputText && f.needs) setInputs(prev => { const n = { ...prev, [f.needs]: inputText }; store.set('inputs', n); return n; });
+    const t = tabOfFeature(fid);
+    const from = visibleTab(tab);
+    returnTo.current = (t !== from || hub) ? { tab: from, hub } : null;
+    setHub(null); setTab(t);
+    setOpen(o => ({ ...o, [t]: f.id }));
+    try { window.history.pushState({ ff: f.id }, ''); } catch (_) {}
+    window.scrollTo(0, 0);
+    const inp = f.needs ? (inputText || inputs[f.needs] || '') : '';
+    if (!f.needs || inp.trim()) { const k = resultKey(f, week, inp); if (!resultsRef.current[k]) run(f, inp); }
+  };
+  const dataFor = fid => { const f = FF.feature(fid); return f ? results[resultKey(f, week, '')] : null; };
+  const ensure = fid => { const f = FF.feature(fid); if (!f) return null; const k = resultKey(f, week, '');
+    return resultsRef.current[k] ? null : run(f, ''); };
+  const openHub = row => { scrollMemo.current.hub = window.scrollY; setHub(row); try { window.history.pushState({ ff: 'hub' }, ''); } catch (_) {} window.scrollTo(0, 0); };
+  const closeHub = () => { if (window.history.state && window.history.state.ff === 'hub') window.history.back(); else setHub(null);
+    setTimeout(() => window.scrollTo(0, scrollMemo.current.hub || 0), 0); };
   const setInput = (kind, v) => setInputs(prev => { const n = { ...prev, [kind]: v }; store.set('inputs', n); return n; });
   const toggleFav = id => setFavorites(prev => { const n = prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]; store.set('favorites', n); return n; });
   const badgeFor = f => {
@@ -639,28 +737,44 @@ function App() {
   if (!username) return e('div', { className: 'shell' }, e(Welcome, { onSave: saveUsername }));
   if (!week) return e('div', { className: 'shell' }, e(Loading, { message: 'Loading…' }));
 
-  const tabDefs = TAB_ORDER.map(id => FF.tabs.find(t => t.id === id)).filter(Boolean);
-  const currentTab = tabDefs.find(t => t.id === tab) || tabDefs[0];
+  const moreTab = { id: 'more', label: 'More', icon: '•••',
+    groups: UNDER_MORE.flatMap(id => { const t = FF.tabs.find(x => x.id === id); return t ? t.groups.map(g => ({ ...g, label: `${t.label} · ${g.label}` })) : []; }) };
+  const tabDefs = tabIds.map(id => id === 'more' ? moreTab : FF.tabs.find(t => t.id === id)).filter(Boolean);
+  const currentTab = tabDefs.find(t => t.id === visibleTab(tab)) || tabDefs[0];
   const openId = open[currentTab.id];
   const f = openId ? FF.feature(openId) : null;
   const input = f && f.needs ? (inputs[f.needs] || '') : '';
   const entry = f ? results[resultKey(f, week, input)] : null;
 
+  const sideNav = e('nav', { className: 'sidenav', 'aria-label': 'Main' },
+    e('button', { className: 'side-me', onClick: () => setSheet('settings') },
+      e(Avatar, { me, username }),
+      e('span', null, e('div', { style: { fontSize: 14, fontWeight: 700 } }, (me && me.display_name) || username),
+        e('div', { style: { fontSize: 11, color: 'var(--onnavy)' } }, me ? `${me.leagues} leagues · Settings` : 'Settings'))),
+    tabDefs.map(t => e('button', { key: t.id, className: `side-item${t.id === currentTab.id ? ' on' : ''}`, onClick: () => switchTab(t.id) },
+      e(TabIcon, { id: t.id }), t.label)),
+    e('div', { style: { marginTop: 'auto', fontSize: 11, color: 'var(--onnavy)', padding: '0 10px' } }, `Fantasy Manager ${APP_VERSION}`));
+  const root = currentTab.id === 'today'
+    ? e(TodayHome, { tab: currentTab, me, username, week, favorites, badgeFor, data: dataFor, ensure, onOpenId: openById, onHub: openHub,
+        onWeek: () => setSheet('week'), onSettings: () => setSheet('settings'), onOpen: openFeature })
+    : e(TabRoot, { tab: currentTab, me, username, week, favorites, badgeFor,
+        onWeek: () => setSheet('week'), onSettings: () => setSheet('settings'), onOpen: openFeature });
+
   return e('div', { className: 'shell' },
-    f
+    sideNav,
+    hub
+      ? e(LeagueHub, { row: hub, me, week, data: dataFor, onBack: closeHub, onOpenId: openById })
+      : f
       ? e(FeatureScreen, {
           f, week, entry, input, leagues: me && me.leagues,
           setInput: v => setInput(f.needs, v),
           onRun: () => run(f, input), onBack: closeFeature,
           isFav: favorites.includes(f.id), onToggleFav: () => toggleFav(f.id),
         })
-      : e(TabRoot, {
-          tab: currentTab, me, username, week, favorites, badgeFor,
-          onWeek: () => setSheet('week'), onSettings: () => setSheet('settings'), onOpen: openFeature,
-        }),
+      : root,
     e('nav', { className: 'tabbar' }, e('div', { className: 'tabbar-inner' },
       tabDefs.map(t => e('button', { key: t.id, className: `tab${t.id === currentTab.id ? ' on' : ''}`, onClick: () => switchTab(t.id) },
-        e('span', { className: 'tab-icon' }, t.icon), t.label)))),
+        e(TabIcon, { id: t.id }), t.label)))),
     sheet === 'week' && e(WeekSheet, { week, currentWeek, onPick: setWeek, onClose: () => setSheet(null) }),
     sheet === 'settings' && e(SettingsSheet, { username, me, onSave: saveUsername, onClearCache: () => setResults({}), onClose: () => setSheet(null) }));
 }

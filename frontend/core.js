@@ -10,8 +10,95 @@ const APP_VERSION = 'v' + ((document.querySelector('meta[name=app-version]') || 
 // ── STORAGE (never throws — private mode / blocked storage just means no memory) ─
 const store = {
   get(k, d) { try { const v = localStorage.getItem('ff.' + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
-  set(k, v) { try { localStorage.setItem('ff.' + k, JSON.stringify(v)); } catch (_) {} },
+  set(k, v) { try { localStorage.setItem('ff.' + k, JSON.stringify(v)); } catch (_) {} Sync.touch(k); },
 };
+
+// ── SYNC: saved data follows your account to every device ───────────────────
+// Every ff.* value (Ignore/Claimed marks, notes, favorites, filters, weather values...) is sent to your account
+// when it changes, and other devices pick it up when they're opened, brought back to the front, or every 30 s.
+// Newer change wins. Only this device's open tab and the signed-in Sleeper name stay local.
+const Sync = {
+  on: false, dirty: new Set(), timer: null, pulling: false,
+  local: k => k === 'tab' || k === 'username' || k.startsWith('_'),
+  ts() { try { return JSON.parse(localStorage.getItem('ff._ts') || '{}'); } catch (_) { return {}; } },
+  saveTs(t) { try { localStorage.setItem('ff._ts', JSON.stringify(t)); } catch (_) {} },
+  keys() { const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('ff.') && !this.local(k.slice(3))) out.push(k.slice(3)); } return out; },
+  touch(k) {
+    if (this.local(k)) return;
+    const t = this.ts(); t[k] = Date.now(); this.saveTs(t);
+    this.dirty.add(k);
+    if (this.on) { clearTimeout(this.timer); this.timer = setTimeout(() => this.push(), 800); }
+  },
+  async push(keepalive) {
+    if (!this.on || !this.dirty.size) return;
+    const t = this.ts(), keys = [...this.dirty].slice(0, 400);
+    const items = keys.map(k => ({ key: k, value: localStorage.getItem('ff.' + k), updated_at: t[k] || Date.now() }));
+    keys.forEach(k => this.dirty.delete(k));
+    try {
+      const r = await fetch('/auth/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }), keepalive: !!keepalive });
+      if (!r.ok) throw new Error(r.status);
+    } catch (_) { keys.forEach(k => this.dirty.add(k)); return; }
+    if (this.dirty.size) this.push();
+  },
+  // two copies of an object made on different devices before syncing: keep both sides (newer entry wins per item)
+  merge(a, b) {
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return b;
+    if (Array.isArray(a)) return [...new Set([...a, ...b].map(x => JSON.stringify(x)))].map(x => JSON.parse(x));
+    const out = { ...a };
+    for (const [k, v] of Object.entries(b)) {
+      if (!(k in out)) out[k] = v;
+      else if (v && out[k] && typeof v === 'object' && typeof out[k] === 'object' && 'at' in v) out[k] = (v.at || 0) >= (out[k].at || 0) ? v : out[k];
+      else out[k] = this.merge(out[k], v);
+    }
+    return out;
+  },
+  async pull() {
+    if (!this.on || this.pulling) return;
+    this.pulling = true;
+    try {
+      const since = Number(localStorage.getItem('ff._since') || 0);
+      const r = await fetch(`/auth/sync?since=${since}`);
+      if (!r.ok) return;
+      const d = await r.json(), t = this.ts(); let changed = false;
+      for (const it of d.items || []) {
+        if (this.local(it.key)) continue;
+        const mine = localStorage.getItem('ff.' + it.key);
+        if (since === 0 && !t[it.key] && mine != null && it.value != null && mine !== it.value) {
+          // first sync on this device: combine what it already had with the account's copy
+          let merged; try { merged = JSON.stringify(this.merge(JSON.parse(it.value), JSON.parse(mine))); } catch (_) { merged = mine; }
+          localStorage.setItem('ff.' + it.key, merged); t[it.key] = Date.now(); this.dirty.add(it.key); changed = true; continue;
+        }
+        if (this.dirty.has(it.key) || (t[it.key] && t[it.key] >= it.updated_at)) continue;   // this device's change is newer
+        if (it.value == null) localStorage.removeItem('ff.' + it.key); else localStorage.setItem('ff.' + it.key, it.value);
+        t[it.key] = it.updated_at; changed = mine !== it.value || changed;
+      }
+      if (since === 0) {   // first sync: send everything this device has that the account doesn't
+        const have = new Set((d.items || []).map(i => i.key));
+        this.keys().forEach(k => { if (!have.has(k)) { if (!t[k]) t[k] = Date.now(); this.dirty.add(k); } });
+      }
+      this.saveTs(t); localStorage.setItem('ff._since', String(d.now));
+      if (changed) window.dispatchEvent(new Event('ffm-synced'));
+      if (this.dirty.size) this.push();
+    } catch (_) {} finally { this.pulling = false; }
+  },
+  start() {
+    if (this.on) return; this.on = true;
+    this.pull();
+    const vis = () => { if (document.visibilityState === 'visible') this.pull(); else this.push(true); };
+    document.addEventListener('visibilitychange', vis);
+    window.addEventListener('focus', () => this.pull());
+    window.addEventListener('pagehide', () => this.push(true));
+    setInterval(() => { if (document.visibilityState === 'visible') this.pull(); }, 30000);
+  },
+  reset() { try { localStorage.removeItem('ff._since'); localStorage.removeItem('ff._ts'); } catch (_) {} },
+};
+// bumps when another device's changes arrive, so screens re-read what's saved
+function useSyncTick() {
+  const [v, setV] = useState(0);
+  useEffect(() => { const h = () => setV(x => x + 1); window.addEventListener('ffm-synced', h); return () => window.removeEventListener('ffm-synced', h); }, []);
+  return v;
+}
+window.addEventListener('ffm-synced', () => { window.dispatchEvent(new CustomEvent('ff:notes-changed', { detail: {} })); window.dispatchEvent(new CustomEvent('ff:wxpen-changed')); });
 
 // ── API ───────────────────────────────────────────────────────────────────────
 const API = {
@@ -286,7 +373,7 @@ function WeekSheet({ week, currentWeek, onPick, onClose }) {
     e('div', { className: 'sheet-note' }, `Blue outline = this week (${currentWeek}). Every feature uses the week you pick here.`));
 }
 
-// ── LEAGUE IGNORE: "I see the recommendation, I'm not making it now" (saved on this device) ──
+// ── LEAGUE IGNORE: "I see the recommendation, I'm not making it now" (syncs to your account) ──
 // Leagues you fix drop off the list on the next run, so the only mark needed is Ignore.
 // Marks are per screen and per week (or per day when a screen has no week), so they reset on their own.
 // Each mark saves what the screen was recommending when it was tapped (sigOf(row) → list of strings).
@@ -303,7 +390,8 @@ function useDone(screen, week, sigOf) {
   // filter: all | todo | ignore — remembered per screen
   const loadView = () => { const v = store.get(`${key}.view`, store.get(`${key}.hide`, false) ? 'todo' : 'all'); return ['all', 'todo', 'ignore'].includes(v) ? v : 'all'; };
   const [view, setViewS] = useState(loadView);
-  useEffect(() => { setMarks(load()); setViewS(loadView()); }, [key]);
+  const tick = useSyncTick();
+  useEffect(() => { setMarks(load()); setViewS(loadView()); }, [key, tick]);
   const save = m => { setMarks(m); store.set(key, m); };
   const idOf = r => r.league_id || r.league;
   const sig = r => { try { return [...new Set((sigOf ? sigOf(r) : []).map(String))].sort(); } catch (_) { return []; } };
@@ -354,7 +442,7 @@ function DoneBar({ D, rows }) {
       chip('all', 'All', all), chip('todo', 'To do', todo), chip('ignore', '⊘ Ignored', ig)));
 }
 
-// ── WEATHER PENALTIES (the user's own values; saved on this device) ──────────
+// ── WEATHER PENALTIES (the user's own values; syncs to your account) ──────────
 // Fractions: 0.25 = −25%. Weather Watch and Weather Impact send these to the server with each run.
 const WX_DEFAULTS = { bad: { QB: 0.25, WR: 0.10, TE: 0.10, K: 0.10 }, moderate: { QB: 0.125, WR: 0.05, TE: 0.05, K: 0.05 } };
 const WxPen = {
@@ -365,7 +453,7 @@ const WxPen = {
   isCustom() { return JSON.stringify(this.get()) !== JSON.stringify(WX_DEFAULTS); },
 };
 
-// ── LEAGUE NOTES (saved on this device; export/import in Settings) ───────────
+// ── LEAGUE NOTES (syncs to your account; export/import in Settings) ───────────
 // { [league name]: { draft, trades, general, at } } per Sleeper username. Keyed by league NAME so notes survive
 // Sleeper's yearly rollover (each new season gets a new league id).
 const NOTE_FIELDS = [['draft', '🎯 Draft', 'Targets, players to avoid, pick plans'],
@@ -473,7 +561,7 @@ function NotesBackup() {
                  .catch(ex => setMsg(ex.message || 'Could not read that file.'));
           ev.target.value = ''; } })),
     msg && e('div', { style: { fontSize: 12, color: 'var(--accent)', marginTop: 6 } }, msg),
-    e('div', { className: 'sheet-note' }, 'Notes are saved only on this device. Export to back them up (save to Files or send to yourself); Import restores them.'));
+    e('div', { className: 'sheet-note' }, 'Notes sync to your account on every device. Export makes an extra backup file; Import restores one.'));
 }
 
 function SettingsSheet({ username, me, onSave, onClearCache, onClose }) {
@@ -592,7 +680,7 @@ function Welcome({ onSave }) {
   return e('div', { className: 'welcome' },
     e('div', { style: { fontSize: 54, marginBottom: 6 } }, '🏈'),
     e('h1', null, 'Fantasy Manager'),
-    e('p', null, 'Enter your Sleeper username to load your leagues. It’s saved on this device.'),
+    e('p', null, 'Enter your Sleeper username to load your leagues. It’s saved to your account.'),
     e('form', { className: 'ask', onSubmit: go },
       e('label', null, 'Sleeper username'),
       e('div', { className: 'ask-row' },
@@ -614,6 +702,8 @@ function App() {
   const [inputs, setInputs] = useState(() => store.get('inputs', {}));   // 'league'/'player' -> last text
   const [results, setResults] = useState({});              // resultKey -> { loading, data, error, at }
   const [favorites, setFavorites] = useState(() => store.get('favorites', []));
+  const syncTick = useSyncTick();
+  useEffect(() => { if (syncTick) { setFavorites(store.get('favorites', [])); setInputs(store.get('inputs', {})); } }, [syncTick]);
   const [sheet, setSheet] = useState(null);                // 'week' | 'settings' | null
   const [hub, setHub] = useState(null);                    // one-league page: a scoreboard row
   const scrollMemo = useRef({});

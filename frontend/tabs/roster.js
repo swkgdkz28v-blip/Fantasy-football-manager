@@ -279,6 +279,8 @@ function useClaims() {
     for (const [lid, m] of Object.entries(all || {})) { const k = Object.fromEntries(Object.entries(m || {}).filter(([, ts]) => ts > cut)); if (Object.keys(k).length) out[lid] = k; }
     return out; };
   const [c, setC] = useState(fresh);
+  const tick = useSyncTick();
+  useEffect(() => { if (tick) setC(fresh()); }, [tick]);
   const save = n => { setC(n); store.set(key, n); };
   return {
     has: (lid, pid) => !!(c[lid] && c[lid][pid]), count: lid => Object.keys(c[lid] || {}).length,

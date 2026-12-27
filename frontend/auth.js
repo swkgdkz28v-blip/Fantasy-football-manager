@@ -1,4 +1,4 @@
-/* Fantasy Manager — auth.js (v13)
+/* Fantasy Manager — auth.js
    Passkey sign-in (Face ID / Touch ID / device PIN), invite-only sign-up, recovery codes, and the
    account section in Settings. AuthGate wraps the app: until you're signed in, it shows the sign-in screen.
    When the server has no database (local runs), accounts are off and the app opens as before. */
@@ -109,7 +109,12 @@ function AccountSection() {
   if (!st || !st.accounts || !st.user) return null;
   const addPasskey = async () => { setMsg(''); try { const { challenge_id, options } = await authPost('/passkeys/options'); const credential = await createPasskey(options);
     await authPost('/passkeys/verify', { challenge_id, credential }); setMsg('✓ Passkey added on this device'); load(); } catch (ex) { setMsg(niceErr(ex)); } };
-  const signOut = async () => { try { await authPost('/logout'); } catch (_) {} window.location.reload(); };
+  const signOut = async () => {
+    try { await Sync.push(); } catch (_) {}
+    try { await authPost('/logout'); } catch (_) {}
+    // your saved data lives in your account now: clear this device's copy so the next person starts clean
+    try { Object.keys(localStorage).filter(k => k.startsWith('ff.') && k !== 'ff.tab').forEach(k => localStorage.removeItem(k)); } catch (_) {}
+    window.location.reload(); };
   const makeInvite = async () => { try { const r = await authPost('/invites', { note }); setNewCode(r.code); setNote(''); loadInv(); } catch (ex) { setMsg(niceErr(ex)); } };
   const newCodes = async () => { if (!confirm('Make 10 new recovery codes? Your old ones stop working.')) return; try { setCodes((await authPost('/recovery/new')).recovery_codes); load(); } catch (ex) { setMsg(niceErr(ex)); } };
   const btn = { padding: '8px 12px', fontSize: 13, fontWeight: 700, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', minHeight: 40 };
@@ -148,6 +153,7 @@ function AuthGate() {
         const local = (store.get('username', '') || '').trim();
         if (s.user.sleeper_username) { if (local.toLowerCase() !== s.user.sleeper_username.toLowerCase()) store.set('username', s.user.sleeper_username); }
         else if (local) { authPost('/me', { sleeper_username: local }).catch(() => {}); }
+        if (!Sync.on) { Sync.start(); await Promise.race([new Promise(r => { const w = () => Sync.pulling ? setTimeout(w, 50) : r(); setTimeout(w, 20); }), new Promise(r => setTimeout(r, 3000))]); }
       }
       setStatus(s);
     } catch (ex) { setErr('Can’t reach the server. Check your connection and reload.'); }

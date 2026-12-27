@@ -112,7 +112,7 @@ function PowerRankingsView({ data }) {
       );
     }),
     e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } },
-      'Rank history is saved on this device (one list per week). Past weeks rebuild records from Sleeper; roster strength always uses today’s rosters.'),
+      'Rank history is saved to your account (one list per week). Past weeks rebuild records from Sleeper; roster strength always uses today’s rosters.'),
     data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 4 } }, data.note)
   );
 }

@@ -7009,6 +7009,25 @@ async def get_playoff_tracker(req: UserRequest):
                     "then points for; clinch math goes by wins only and assumes you lose ties, so ✅/❌ are never early."}
 
 
+@router.post("/analysis/league-debug")
+async def get_league_debug(req: UserLeagueRequest):
+    """Raw Sleeper data for one league (troubleshooting / finding undocumented fields such as auto-subs):
+    the league's settings, your roster object and your matchup entry for this week, unchanged."""
+    user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username, warm=False)
+    lg = next((l for l in leagues if l["name"] == req.league_name or l["league_id"] == req.league_name), None)
+    if not lg:
+        raise HTTPException(status_code=404, detail="League not found")
+    lid = lg["league_id"]
+    rosters, matchups = await asyncio.gather(get_rosters(lid), get_matchups(lid, current_week))
+    my = next((r for r in rosters if r.get("owner_id") == user["user_id"]), None) or {}
+    mm = next((m for m in matchups if m.get("roster_id") == my.get("roster_id")), None) or {}
+    name = lambda pid: player_name(players_db.get(str(pid)) or {}) or str(pid)
+    return {"league": lg["name"], "league_id": lid, "week": current_week,
+            "league_keys": sorted(lg.keys()), "settings": lg.get("settings"),
+            "roster": my, "matchup": mm,
+            "names": {str(p): name(p) for p in set((my.get("players") or []) + (mm.get("starters") or []))}}
+
+
 @router.post("/analysis/bracket-debug")
 async def get_bracket_debug(req: UserLeagueRequest):
     """Raw bracket data for one league (for troubleshooting Playoff Tracker): settings, brackets, playoff-week scores."""

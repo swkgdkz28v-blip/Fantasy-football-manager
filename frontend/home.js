@@ -168,6 +168,24 @@ function TodayHome({ tab, me, username, week, onWeek, onSettings, onOpen, onOpen
     e('div', { className: 'version' }, `Fantasy Manager ${APP_VERSION}`));
 }
 
+// 🐞 copies this league's raw Sleeper data (settings, your roster, your matchup) so undocumented fields can be found
+function LeagueDebug({ league }) {
+  const [txt, setTxt] = useState(null), [busy, setBusy] = useState(false), [copied, setCopied] = useState(false);
+  const load = async () => { if (txt != null) { setTxt(null); return; } setBusy(true);
+    try { setTxt(JSON.stringify(await API.post('/analysis/league-debug', { username: store.get('username', ''), league_name: league }))); }
+    catch (err) { setTxt(`error: ${err.message}`); } setBusy(false); };
+  const copy = async () => { try { await navigator.clipboard.writeText(txt); }
+    catch (_) { const t = document.createElement('textarea'); t.value = txt; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); } catch (__) {} t.remove(); }
+    setCopied(true); setTimeout(() => setCopied(false), 2500); };
+  return e('div', { style: { margin: '14px 0 24px' } },
+    e('button', { onClick: load, style: { fontSize: 12, padding: '6px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text3)', minHeight: 36 } },
+      busy ? 'Loading…' : txt != null ? '🐞 Hide league data' : '🐞 League data (for Claude)'),
+    txt != null && e('div', { style: { marginTop: 8 } },
+      e('button', { onClick: copy, style: { fontSize: 13, fontWeight: 800, padding: '8px 14px', borderRadius: 8, border: '1px solid var(--accent)', background: copied ? '#e3f6ee' : 'var(--surface)', color: 'var(--accent)', minHeight: 40 } },
+        copied ? '✓ Copied — paste it in the chat' : '📋 Copy league data'),
+      e('textarea', { readOnly: true, value: txt, onFocus: ev => ev.target.select(), style: { width: '100%', height: 90, marginTop: 6, fontSize: 10, background: 'var(--surface2)', color: 'var(--text2)', border: '1px solid var(--border)', borderRadius: 6 } })));
+}
+
 // ── ONE LEAGUE ────────────────────────────────────────────────────────────────
 function LeagueHub({ row, me, week, data, onBack, onOpenId }) {
   const wide = useWide();
@@ -234,7 +252,8 @@ function LeagueHub({ row, me, week, data, onBack, onOpenId }) {
       e('button', { className: 'row', onClick: () => onOpenId('deep-dive', r.league) },
         e('div', { className: 'row-icon tint-blue' }, '🔍'), e('span', { className: 'row-text' }, e('span', { className: 'row-title' }, 'Team Deep Dive'), e('span', { className: 'row-sub' }, 'Roster, ages, strengths and needs')), e('span', { className: 'row-chev' }, '›'))),
     e('h2', { className: 'sec-h', style: { padding: wide ? '14px 0 8px' : '14px 4px 8px' } }, 'Notes'),
-    e(NotesBlock, { league: r.league }));
+    e(NotesBlock, { league: r.league }),
+    e(LeagueDebug, { league: r.league_id || r.league }));
 
   return e('div', null,
     e('div', { className: 'nav-header' },

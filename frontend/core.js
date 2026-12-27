@@ -20,6 +20,7 @@ const API = {
       method, headers: { 'Content-Type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined,
     });
+    if (r.status === 401) { window.dispatchEvent(new Event('ffm-signed-out')); throw new Error('Sign in first.'); }
     if (!r.ok) { let d = ''; try { d = (await r.json()).detail || ''; } catch (_) {} throw new Error(d || `Server error ${r.status}`); }
     return r.json();
   },
@@ -486,6 +487,7 @@ function SettingsSheet({ username, me, onSave, onClearCache, onClose }) {
   };
   return e(Sheet, { onClose },
     e('div', { className: 'sheet-title' }, 'Settings'),
+    typeof AccountSection === 'function' && e(AccountSection),
     e('div', { className: 'sheet-section' },
       e('div', { className: 'ask', style: { marginBottom: 0 } },
         e('label', null, 'Sleeper username'),
@@ -657,6 +659,7 @@ function App() {
   const saveUsername = async name => {
     const info = await API.post('/me', { username: name });   // throws a readable error if unknown
     store.set('username', name); setUsername(name); setMe(info); setResults({});
+    fetch('/auth/me', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sleeper_username: name }) }).catch(() => {});
   };
 
   const run = useCallback(async (f, input) => {

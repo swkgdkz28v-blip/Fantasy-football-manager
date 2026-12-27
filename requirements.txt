@@ -5,3 +5,5 @@ anthropic==0.34.2
 python-dotenv==1.0.1
 cachetools==5.5.0
 pydantic==2.9.2
+asyncpg==0.30.0
+webauthn==2.7.1

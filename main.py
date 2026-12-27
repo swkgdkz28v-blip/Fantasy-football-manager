@@ -7,6 +7,8 @@ import os
 import re
 
 from routers.analysis import router as analysis_router
+from routers.auth import router as auth_router, session_user
+from services.db import DB
 
 # Version is set once, in frontend/index.html (<meta name="app-version">)
 _m = re.search(r'name="app-version" content="([^"]+)"', (Path(__file__).parent / "frontend" / "index.html").read_text())
@@ -22,6 +24,35 @@ app.add_middleware(
 )
 
 app.include_router(analysis_router)
+app.include_router(auth_router)
+
+
+@app.on_event("startup")
+async def _startup():
+    if DB.enabled:
+        await DB.connect()
+    else:
+        print("WARNING: DATABASE_URL not set — accounts are off and the API is open (local/dev mode).")
+
+
+@app.on_event("shutdown")
+async def _shutdown():
+    await DB.close()
+
+
+# Everything under /api needs a signed-in account (when the database is connected).
+# /auth (sign-in itself), /health, the page and its static files stay open.
+@app.middleware("http")
+async def require_sign_in(request: Request, call_next):
+    if DB.enabled and request.url.path.startswith("/api/"):
+        try:
+            user = await session_user(request)
+        except Exception:
+            user = None
+        if not user:
+            return JSONResponse({"detail": "Sign in first."}, status_code=401)
+        request.state.user = user
+    return await call_next(request)
 
 @app.get("/health")
 async def health():

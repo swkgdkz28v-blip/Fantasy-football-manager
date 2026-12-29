@@ -15,8 +15,36 @@ const BigTrophy = ({ size = 84 }) => e('svg', { width: size, height: size, viewB
   e('rect', { x: 24, y: 53.8, width: 16, height: 2.4, rx: 0.6, fill: GOLD.light }));
 
 const recordText = t => t.wins == null ? null : `${t.wins}-${t.losses}${t.ties ? `-${t.ties}` : ''}`;
+const leagueLabel = t => t.league && t.league !== 'League' ? t.league : 'League name coming with the next lookup';
 
-function TrophyCaseView({ data }) {
+// admin only: run the overnight past-season lookup now (same slow lane), with progress, then refresh this page
+function TrophyJob({ initial, onDone }) {
+  const [admin, setAdmin] = useState(false), [job, setJob] = useState(initial), [err, setErr] = useState('');
+  useEffect(() => { fetch('/auth/status').then(r => r.json()).then(s => setAdmin(!!(s && s.user && s.user.is_admin))).catch(() => {}); }, []);
+  useEffect(() => {
+    if (!job || !job.running) return;
+    const t = setInterval(async () => {
+      try { const d = await API.get('/admin/trophies/status'); setJob(d.job); if (!d.job.running) { clearInterval(t); onDone(); } } catch (_) {}
+    }, 10000);
+    return () => clearInterval(t);
+  }, [job && job.running]);
+  if (!admin) return null;
+  const start = async () => { setErr(''); try { const d = await API.post('/admin/trophies/run', {}); setJob(d.job); } catch (ex) { setErr(ex.message); } };
+  return e('div', { className: 'card span-all', style: { gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' } },
+    e('div', { style: { flex: 1, minWidth: 200 } },
+      e('div', { style: { fontSize: 14, fontWeight: 800 } }, job && job.running ? 'Looking up past seasons…' : 'Past seasons'),
+      e('div', { style: { fontSize: 12, color: 'var(--text3)', marginTop: 2 } },
+        job && job.running
+          ? `Checking ${job.season || '…'} season${job.accounts > 1 ? ` · account ${job.account} of ${job.accounts}` : ''} · ${job.added} saved so far. Runs slowly so the app stays fast (about 10 minutes the first time).`
+          : 'Runs every night at about 4 AM. Run it now to fill in missing seasons, names and records.'),
+      err && e('div', { style: { fontSize: 12, color: 'var(--accent2)', marginTop: 4 } }, err)),
+    !(job && job.running) && e('button', { className: 'secondary', onClick: start, style: { whiteSpace: 'nowrap' } }, 'Look up past seasons now'));
+}
+
+function TrophyCaseView({ data: initialData }) {
+  const [data, setData] = useState(initialData);
+  useEffect(() => setData(initialData), [initialData]);
+  const refresh = async () => { try { setData(await API.post('/analysis/trophies', { username: store.get('username', '') })); } catch (_) {} };
   const items = data.trophies || [];
   const seasons = Object.entries(data.by_season || {}).sort((a, b) => String(b[0]).localeCompare(String(a[0])));
   const note = !data.history_ready
@@ -31,6 +59,7 @@ function TrophyCaseView({ data }) {
         seasons.length > 0 && e('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 } },
           seasons.map(([s, n]) => e('span', { key: s, style: { fontSize: 12, fontWeight: 800, color: GOLD.dark, background: '#FFF6D6', border: `1px solid ${GOLD.ring}`, borderRadius: 6, padding: '2px 8px' } },
             `${s}${n > 1 ? ` ×${n}` : ''}`))))),
+    e(TrophyJob, { initial: data.job, onDone: refresh }),
     items.length === 0 && e('div', { className: 'card span-all', style: { textAlign: 'center', color: 'var(--text3)', fontSize: 14 } },
       data.history_ready ? 'No championships yet. This is where they’ll go.' : 'No titles found yet for this season.'),
     items.map(t => e('div', { key: t.league_id, className: 'card', style: { display: 'flex', alignItems: 'center', gap: 14 } },
@@ -41,7 +70,7 @@ function TrophyCaseView({ data }) {
         e('div', { style: { fontFamily: 'Bebas Neue', fontSize: 36, lineHeight: 1, color: GOLD.dark } }, t.season),
         e('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, minWidth: 0 } },
           e(Pic, { src: avatarImg(t.avatar), name: t.league, size: 24, round: false }),
-          e('span', { style: { fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, t.league)),
+          e('span', { style: { fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: leagueLabel(t) === t.league ? undefined : 'var(--text3)' } }, leagueLabel(t))),
         e('div', { style: { display: 'flex', gap: 14, marginTop: 8 } },
           recordText(t) && e('div', null, e('div', { style: { fontSize: 10, fontWeight: 800, letterSpacing: 0.6, color: 'var(--text3)' } }, 'RECORD'),
             e('div', { style: { fontSize: 18, fontWeight: 800 } }, recordText(t))),

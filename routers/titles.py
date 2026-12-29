@@ -229,7 +229,8 @@ async def get_trophies(req: TitlesRequest):
     for t in items:
         by_season[t["season"]] = by_season.get(t["season"], 0) + 1
     return {"trophies": items, "total": len(items), "by_season": by_season,
-            "last_run": job and job["last_run"], "history_ready": bool(job and job["last_run"]), "next_run_hour": 4}
+            "last_run": job and job["last_run"], "history_ready": bool(job and job["last_run"]), "next_run_hour": 4,
+            "job": _progress, "incomplete": sum(1 for t in items if not t["current"] and t["wins"] is None)}
 
 
 # ── overnight job ─────────────────────────────────────────────────────────────
@@ -275,6 +276,7 @@ async def fill_user(username: str, slow: _SlowLane, current_season: int) -> int:
         return 0
     added = 0
     for yr in range(current_season, FIRST_SEASON - 1, -1):
+        _progress["season"] = yr
         leagues = await slow.run(get_leagues, uid, str(yr))
         done = [lg for lg in leagues if lg.get("status") == "complete"]
         if not done:
@@ -288,19 +290,33 @@ async def fill_user(username: str, slow: _SlowLane, current_season: int) -> int:
             try:
                 await _save_final(lg, slow)
                 added += 1
+                _progress["added"] += 1
             except Exception as ex:
                 print(f"trophies: {lg.get('league_id')} skipped: {ex}")
     return added
 
 
+_progress = {"running": False, "started": None, "accounts": 0, "account": 0, "season": None, "added": 0, "finished": None, "note": None}
+
+
 async def run_trophy_job():
-    if DB.pool is None:
+    if DB.pool is None or _progress["running"]:
         return
+    _progress.update(running=True, started=int(time.time()), account=0, season=None, added=0, finished=None, note=None)
+    try:
+        await _run_trophy_job()
+    finally:
+        _progress.update(running=False, finished=int(time.time()))
+
+
+async def _run_trophy_job():
     slow = _SlowLane()
     names = [r["sleeper_username"] for r in await DB.fetch("SELECT DISTINCT sleeper_username FROM users WHERE sleeper_username IS NOT NULL")]
     season = int(datetime.now(_ET).year if datetime.now(_ET).month >= 8 else datetime.now(_ET).year - 1)
     total, started = 0, time.time()
-    for n in names:
+    _progress["accounts"] = len(names)
+    for i, n in enumerate(names, 1):
+        _progress["account"] = i
         try:
             total += await fill_user(n, slow, season)
         except Exception as ex:
@@ -308,6 +324,7 @@ async def run_trophy_job():
     note = f"{len(names)} accounts, {total} seasons added in {int(time.time() - started)}s"
     await DB.execute("INSERT INTO jobs (name, last_run, note) VALUES ($1, $2, $3) ON CONFLICT (name) DO UPDATE SET last_run = EXCLUDED.last_run, note = EXCLUDED.note",
                      JOB, int(time.time()), note)
+    _progress["note"] = note
     print(f"trophies: {note}")
 
 
@@ -334,8 +351,13 @@ async def run_now(request: Request):
     u = getattr(request.state, "user", None)
     if not u or not u.get("is_admin"):
         raise HTTPException(status_code=403, detail="Admin only.")
-    t = _manual["task"]
-    if t and not t.done():
-        return {"started": False, "detail": "Already running."}
+    if _progress["running"]:
+        return {"started": False, "job": _progress}
     _manual["task"] = asyncio.create_task(run_trophy_job())
-    return {"started": True}
+    await asyncio.sleep(0)
+    return {"started": True, "job": _progress}
+
+
+@router.get("/admin/trophies/status")
+async def job_status(request: Request):
+    return {"job": _progress}

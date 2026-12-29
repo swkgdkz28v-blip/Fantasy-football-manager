@@ -24,7 +24,7 @@ function WeeklyDigestView({ data }) {
       const lv = LV[lg.urgency] || LV.INFO;
       return e(Card, { key: lg.league, borderColor: lv.color },
         e('div', { className: 'card-header' },
-          e('div', null, e('div', { className: 'card-title' }, lg.league), e('div', { className: 'card-subtitle' }, [lg.team, lg.record, lg.playoff_pct != null ? `${lg.playoff_pct}% playoffs` : null].filter(Boolean).join(' · '))),
+          e('div', null, e('div', { className: 'card-title' }, lg.league, e(TitleMark, { r: lg })), e('div', { className: 'card-subtitle' }, [lg.team, lg.record, lg.playoff_pct != null ? `${lg.playoff_pct}% playoffs` : null].filter(Boolean).join(' · '))),
           e('div', { style: { textAlign: 'right' } },
             e('div', { style: { fontSize: 12, fontWeight: 800, color: lv.color } }, `${lv.icon} ${lg.urgency}`),
             lg.action_count > 0 && e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `${lg.action_count} to do`)
@@ -94,7 +94,7 @@ function ThereIsAChanceView({ data }) {
       const pct = Math.max(0, Math.min(100, r.win_prob));
       return e(Card, { key: r.league, borderColor: sc },
         e('div', { className: 'card-header' },
-          e('div', null, e('div', { className: 'card-title' }, r.league), e('div', { className: 'card-subtitle' }, `${r.team ? r.team + ' · ' : ''}vs ${r.opp_name}`)),
+          e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), e('div', { className: 'card-subtitle' }, `${r.team ? r.team + ' · ' : ''}vs ${r.opp_name}`)),
           e('div', { style: { textAlign: 'right' } },
             e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.6rem', color: sc } }, `${r.win_prob}%`),
             e('div', { style: { fontSize: 10, color: sc, fontWeight: 700 } }, r.status))
@@ -154,7 +154,7 @@ function HailMaryView({ data }) {
       const c = SIT[r.situation] || 'var(--text2)';
       return e(Card, { key: r.league, borderColor: c },
         e('div', { className: 'card-header' },
-          e('div', null, e('div', { className: 'card-title' }, r.league), e('div', { className: 'card-subtitle' }, `${r.team} vs ${r.opp_name}`)),
+          e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), e('div', { className: 'card-subtitle' }, `${r.team} vs ${r.opp_name}`)),
           e('div', { style: { textAlign: 'right' } },
             e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.6rem', color: c, lineHeight: 1 } }, `${r.win_prob}%`),
             e('div', { style: { fontSize: 11, fontWeight: 800, color: c } }, r.situation))),
@@ -256,7 +256,7 @@ function WeekAnalysisView({ data }) {
       return e(Card, { key: r.league, borderColor: winColor },
         e('div', { className: 'card-header' },
           e('div', null,
-            e('div', { className: 'card-title' }, r.league),
+            e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })),
             e('div', { className: 'card-subtitle' }, `${r.team ? r.team + ' · ' : ''}vs ${r.opp_name}`)
           ),
           e('div', { style: { textAlign: 'right' } },
@@ -320,7 +320,7 @@ function WeekRecordView({ data }) {
   const row = r => e('div', { key: r.league, style: { background: 'var(--surface)', border: '1px solid var(--border)', borderLeft: `3px solid ${col(r.exp_win)}`, borderRadius: 8, marginBottom: 6 } },
     e('div', { onClick: () => setOpen(open === r.league ? null : r.league), style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', cursor: 'pointer' } },
       e('div', { style: { flex: 1, minWidth: 0 } },
-        e('div', { style: { fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.league),
+        e('div', { style: { fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, e(TitleMark, { r, lead: true }), r.league),
         e('div', { style: { fontSize: 11, color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
           r.bracket === 'playoff' ? e('span', { style: { color: 'var(--accent)', fontWeight: 700 } }, '🏆 ') : r.bracket === 'consolation' ? e('span', { style: { color: 'var(--text3)' } }, 'consolation · ') : null,
           `${r.team ? `${r.team}${r.my_record ? ` (${r.my_record})` : ''} · ` : ''}vs ${r.opp_name}${r.opp_record ? ` (${r.opp_record})` : ''}`)),
@@ -393,7 +393,7 @@ function WeekReviewView({ data }) {
       return e(Card, { key: r.league, borderColor: gc },
         e('div', { className: 'card-header' },
           e('div', null,
-            e('div', { className: 'card-title' }, r.league),
+            e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })),
             e('div', { className: 'card-subtitle' }, `${r.team ? r.team + ' · ' : ''}vs ${r.opp_name}`)
           ),
           e('div', { style: { textAlign: 'right' } },

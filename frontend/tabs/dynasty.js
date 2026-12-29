@@ -161,7 +161,7 @@ function OverviewView({ data }) {
         ];
         return e('div', { key: r.league, style: { marginBottom: 14 } },
           e('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 } },
-            e('span', { style: { fontWeight: 700 } }, r.league),
+            e('span', { style: { fontWeight: 700 } }, e(TitleMark, { r, lead: true }), r.league),
             e('span', { style: { color: STRAT_COLORS[r.strategy], fontWeight: 700 } }, `${r.strat_icon} ${r.strategy} · ${r.tier_icon} ${r.tier}`)
           ),
           bars.map(b => e(BarRow, { key: b.label, ...b }))
@@ -171,7 +171,7 @@ function OverviewView({ data }) {
     data.results.map(r => e(Card, { key: r.league, borderColor: r.tier_color },
       e('div', { className: 'card-header' },
         e('div', null,
-          e('div', { className: 'card-title' }, r.league),
+          e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })),
           e('div', { className: 'card-subtitle' }, `${r.team || ''} · ${r.record} · #${r.rank}/${r.total_teams}`)
         ),
         e('div', { style: { textAlign: 'right' } },
@@ -235,7 +235,7 @@ function TierRecordsView({ data }) {
           return e('div', { key: r.league, style: { background: 'var(--surface)', border: '1px solid var(--border)', borderLeft: `3px solid ${r.status_color}`, borderRadius: 10, marginBottom: 6, overflow: 'hidden' } },
             e('button', { onClick: () => toggle(r.league), style: { width: '100%', background: 'transparent', border: 'none', textAlign: 'left', cursor: 'pointer', padding: '10px 12px', display: 'flex', alignItems: 'center', gap: 10 } },
               e('div', { style: { flex: 1, minWidth: 0 } },
-                e('div', { style: { fontSize: 13, fontWeight: 700, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.league),
+                e('div', { style: { fontSize: 13, fontWeight: 700, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, e(TitleMark, { r, lead: true }), r.league),
                 r.team && e('div', { style: { fontSize: 11, color: 'var(--text2)', marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.team),
                 e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 2 } },
                   `#${r.rank}/${r.total_teams} · ${r.in_playoffs ? 'in playoff spot' : r.games_back > 0 ? `${r.games_back} back` : 'on the line'} · ${r.games_left} left`)
@@ -307,7 +307,7 @@ function DeepDiveView({ data }) {
     e(Card, { borderColor: data.tier_color },
       e('div', { className: 'card-header' },
         e('div', null,
-          e('div', { className: 'card-title', style: { fontSize: 17 } }, data.league.name, ' ', e(NoteIcon, { league: data.league.name })),
+          e('div', { className: 'card-title', style: { fontSize: 17 } }, data.league.name, e(TitleMark, { r: data.league }), ' ', e(NoteIcon, { league: data.league.name })),
           e('div', { className: 'card-subtitle' }, `${data.team} · ${data.league.format}`)
         ),
         e('div', { style: { textAlign: 'right' } },
@@ -489,7 +489,7 @@ function TradeFinderView({ data }) {
     e('div', { style: { fontSize: 11, color: 'var(--text3)', marginBottom: 12 } }, 'Most feasible league first. Values are league-specific dynasty values (production × age curve); a pick’s value is set by that league’s player pool.'),
     data.results.map(r => e(Card, { key: r.league, borderColor: GRADE[r.offers[0].grade] },
       e('div', { className: 'card-header' },
-        e('div', null, e('div', { className: 'card-title' }, r.league), e('div', { className: 'card-subtitle' }, `${r.team} → ${r.owner}`)),
+        e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), e('div', { className: 'card-subtitle' }, `${r.team} → ${r.owner}`)),
         e('div', { style: { textAlign: 'right' } },
           e('div', { style: { fontSize: 12, fontWeight: 700, color: r.owner_tier_color } }, `${r.owner_tier} · ${r.owner_record}`),
           e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `his value ${r.target_value}${r.target_is_their_top3 ? ' · their top-3' : ''}`))),
@@ -715,7 +715,7 @@ function PlayoffPictureView({ data }) {
     e('div', { style: { flex: 1, minWidth: 0 } },
       bigMove(r),
       e('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
-        e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } }, r.league),
+        e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } }, e(TitleMark, { r, lead: true }), r.league),
         e(NoteIcon, { league: r.league }), moveTag(r), chip(r.clinch)),
       e('div', { style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
         `${r.team} · ${r.record} · #${r.rank}/${r.total_teams}${!r.this_week && r.next && r.next.opp ? ` · next vs ${r.next.opp}` : ''}${r.next && r.next.swing >= 20 ? ' 🔥' : ''}`),
@@ -835,7 +835,7 @@ function LeagueExportView({ data }) {
   ];
   return e('div', null,
     e(Card, null,
-      e('div', { className: 'card-title' }, data.league),
+      e('div', { className: 'card-title' }, data.league, e(TitleMark, { r: data.league })),
       e('div', { className: 'card-subtitle', style: { marginBottom: 12 } }, `${data.team} · week ${data.week} · about ${kb} KB`),
       e('div', { style: { display: 'flex', gap: 8 } },
         e('button', { className: 'primary', style: { flex: 1 }, onClick: copy }, copied ? '✓ Copied' : '📋 Copy for Claude'),

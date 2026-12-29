@@ -9,6 +9,7 @@ import re
 from routers.analysis import router as analysis_router
 from routers.auth import router as auth_router, session_user
 from routers.sync import router as sync_router
+from routers.titles import router as titles_router
 from services.db import DB
 
 # Version is set once, in frontend/index.html (<meta name="app-version">)
@@ -27,6 +28,7 @@ app.add_middleware(
 app.include_router(analysis_router)
 app.include_router(auth_router)
 app.include_router(sync_router)
+app.include_router(titles_router)
 
 
 @app.on_event("startup")

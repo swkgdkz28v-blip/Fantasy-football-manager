@@ -23,7 +23,7 @@ function IrEligibleView({ data }) {
     ),
     withElig.map(r => e(Card, { key: r.league, borderColor: r.ir_open > 0 ? 'var(--accent)' : 'var(--accent2)' },
       e('div', { className: 'card-header' },
-        e('div', null, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+        e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
         e('div', { style: { textAlign: 'right' } },
           e('div', { style: { fontSize: 12, fontWeight: 800, color: r.ir_open > 0 ? 'var(--accent)' : 'var(--accent2)' } }, `IR ${r.ir_used}/${r.ir_slots}`),
           e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `allows ${r.allowed_statuses.join(', ')}`))
@@ -58,7 +58,7 @@ function IrIneligibleView({ data }) {
     e(Alert, { type: 'warning' }, e('p', null, 'Sleeper blocks adds, drops and trades in these leagues until the player is moved out of IR.')),
     data.results.map(r => e(Card, { key: r.league, borderColor: 'var(--accent2)' },
       e('div', { className: 'card-header' },
-        e('div', null, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+        e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
         e('div', { style: { fontSize: 11, color: 'var(--text3)', textAlign: 'right' } }, `IR allows ${r.allowed_statuses.join(', ')}`)),
       r.ineligible.map(p => e('div', { key: p.id, style: { padding: '8px 0', borderBottom: '1px solid var(--border)' } },
         e('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
@@ -127,7 +127,7 @@ function ByePlannerView({ data }) {
     !data.results?.length && e(Alert, { type: 'success', title: '✅ Covered' }, e('p', null, 'Every league can field a full lineup through the remaining bye weeks.')),
     (data.results || []).map(r => e(Card, { key: r.league, borderColor: r.cant_fill ? 'var(--accent2)' : 'var(--accent3)' },
       e('div', { className: 'card-header' },
-        e('div', null, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+        e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
         e('div', { style: { fontSize: 12, fontWeight: 700, color: r.cant_fill ? 'var(--accent2)' : 'var(--accent3)' } }, `First: Wk ${r.first_problem}`)),
       r.weeks.map(w => e('div', { key: w.week, style: { padding: '8px 0', borderBottom: '1px solid var(--border)' } },
         e('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
@@ -312,7 +312,7 @@ function WaiversView({ data }) {
   const card = r => { const w = r.waiver;
     return e(Card, { key: r.league_id, borderColor: needs(r) ? 'var(--accent3)' : claimed(r) ? 'var(--accent)' : undefined },
       e('div', { className: 'card-header' },
-        e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+        e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
         e('div', { style: { textAlign: 'right', flexShrink: 0 } },
           e('div', { style: { fontSize: 13, fontWeight: 800, color: 'var(--accent4)' } }, w.type === 'FAAB' ? `$${w.faab_left} of $${w.faab_budget}` : `Priority #${w.priority ?? '?'}`),
           e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, w.type === 'FAAB' ? 'FAAB left' : `of ${w.teams}${w.daily ? ' · daily' : ''}`))),
@@ -397,7 +397,7 @@ function RecentDropsView({ data }) {
         (d.avg > 0 || d.proj > 0) && ` · ${d.avg > 0 ? `${d.avg} avg` : ''}${d.avg > 0 && d.proj > 0 ? ' · ' : ''}${d.proj > 0 ? `${d.proj} proj` : ''}`)); };
   const card = r => e(Card, { key: r.league_id, borderColor: r.notable ? 'var(--accent3)' : undefined },
     e('div', { className: 'card-header' },
-      e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+      e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
       r.notable > 0 && e('span', { style: { fontSize: 12, fontWeight: 800, color: 'var(--accent3)' } }, `⭐ ${r.notable}`)),
     r.next_run && e('div', { style: { fontSize: 11, color: 'var(--text2)', marginBottom: 4 } }, `⏰ Next waivers: ${whenRun(r.next_run)}${r.basis === 'settings' ? ' · est.' : ''}`),
     r.drops.filter(keep).map(d => dropRow(r, d)));

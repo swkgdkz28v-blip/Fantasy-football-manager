@@ -30,15 +30,30 @@ function NeedTile({ n, label, tag, color, tint, loading, onClick }) {
     e('span', { className: 't' }, label));
 }
 
+const inFinal = r => { const t = Titles.of(r); return !!(t && t.live === 'final'); };
+// trophy shelf on the one-league page: every season you won here
+function TitleShelf({ r }) {
+  const T = useTitles(), t = T.of(r);
+  if (!t || !(t.titles.length || t.live === 'final')) return null;
+  return e('div', { className: 'card', style: { margin: '0 0 12px', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', borderLeft: `4px solid ${GOLD.ring}`, borderRadius: 0 } },
+    e(Crown, { size: 26 }),
+    e('div', { style: { flex: 1, minWidth: 0 } },
+      e('div', { style: { fontSize: 14, fontWeight: 800 } }, t.champion ? `${t.titles[0]} Champion` : t.titles.length ? `${t.titles.length}× champion` : 'Playing for the title'),
+      e('div', { style: { fontSize: 12, color: 'var(--text3)' } }, t.titles.length ? `${t.titles.length} title${t.titles.length > 1 ? 's' : ''} in this league${t.live === 'final' ? ' · playing for another' : ''}` : 'In the championship game this week')),
+    t.live === 'final' && e(InFinalTag),
+    e('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, t.titles.map(y => e('span', { key: y, style: { fontSize: 12, fontWeight: 800, color: GOLD.dark, background: '#FFF6D6', border: `1px solid ${GOLD.ring}`, borderRadius: 6, padding: '2px 8px' } }, y))));
+}
+
 function ScoreCard({ r, myAvatar, onOpen }) {
   return e('button', { className: 'card', onClick: () => onOpen(r), style: { textAlign: 'left', cursor: 'pointer', borderTop: `4px solid ${r.color}`, padding: '10px 12px',
       margin: 0, display: 'flex', flexDirection: 'column', gap: 8, font: 'inherit', color: 'inherit' } },
     e('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-      e(LeaguePic, { avatar: r.avatar, name: r.league, size: 28 }),
+      e(LeaguePic, { avatar: r.avatar, name: r.league, lid: r.league_id, size: 28 }),
       e('div', { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' } },
         e('span', { style: { fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, r.league),
-        e('span', { style: { fontSize: 10, fontWeight: 800, letterSpacing: 0.5, color: r.live ? 'var(--accent4)' : 'var(--text3)' } }, r.statusText,
-          r.close && e('span', { style: { color: 'var(--accent3)' } }, ' · WITHIN 5')))),
+        e('span', { style: { fontSize: 10, fontWeight: 800, letterSpacing: 0.5, color: r.live ? 'var(--accent4)' : 'var(--text3)', display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', rowGap: 3 } }, r.statusText,
+          r.close && e('span', { style: { color: 'var(--accent3)' } }, ' · WITHIN 5'),
+          inFinal(r) && e(InFinalTag)))),
     e('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
       e(Pic, { src: avatarImg(r.my_avatar || myAvatar), name: 'Me', size: 28, dark: true }),
       e('span', { style: { flex: 1, fontSize: 13, fontWeight: 600 } }, 'You'),
@@ -53,10 +68,10 @@ function ScoreCard({ r, myAvatar, onOpen }) {
 function ScoreRow({ r, onOpen }) {
   return e('button', { className: 'sb-row', onClick: () => onOpen(r) },
     e('span', { className: 'sb-edge', style: { background: r.color } }),
-    e(LeaguePic, { avatar: r.avatar, name: r.league, size: 36 }),
+    e(LeaguePic, { avatar: r.avatar, name: r.league, lid: r.league_id, size: 36 }),
     e('span', { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 } },
       e('span', { style: { fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, r.league),
-      e('span', { style: { fontSize: 11, color: 'var(--text3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, r.sub),
+      e('span', { style: { fontSize: 11, color: 'var(--text3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, inFinal(r) && e(InFinalTag, { style: { marginRight: 5 } }), r.sub),
       e('span', { className: 'sb-bar' }, e('div', { style: { width: `${r.pct}%`, background: r.color } }))),
     e('span', { style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2, minWidth: 96 } },
       e('span', { className: 'sb-score', style: { color: r.color } }, `${fmt1(r.me)} – ${fmt1(r.them)}`),
@@ -258,7 +273,7 @@ function LeagueHub({ row, me, week, data, onBack, onOpenId }) {
   return e('div', null,
     e('div', { className: 'nav-header' },
       e('button', { className: 'nav-btn', onClick: onBack }, '‹ Back'),
-      e('div', { className: 'nav-title' }, r.league),
+      e('div', { className: 'nav-title' }, r.league, e(TitleMark, { r })),
       e('span', { style: { minWidth: 44 } })),
     e('div', { className: 'chips', style: { paddingTop: 2 } },
       e('span', { className: 'chip' }, r.team || 'You'),
@@ -266,6 +281,7 @@ function LeagueHub({ row, me, week, data, onBack, onOpenId }) {
       r.bracket !== 'regular' && e('span', { className: 'chip', style: { color: '#2fe0a0' } }, r.bracket === 'playoff' ? 'Playoffs' : 'Consolation'),
       e('span', { className: 'chip' }, `Week ${week}`)),
     e('div', { className: 'screen' },
+      e(TitleShelf, { r }),
       wide ? e('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 340px', gap: 18, alignItems: 'start' } }, matchup, right)
            : e('div', null, matchup, right)));
 }

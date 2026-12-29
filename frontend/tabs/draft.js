@@ -28,7 +28,7 @@ function DraftPicksView({ data }) {
       const away = (r.traded_away || []).filter(p => yr === 'all' || p.season === yr);
       return e(Card, { key: r.league },
         e('div', { className: 'card-header', style: { marginBottom: 8 } },
-          e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+          e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
           e(Tag, { color: held.length ? 'blue' : 'red' }, `${held.length} pick${held.length === 1 ? '' : 's'}`)),
         // one light box per draft year: its picks, then anything traded away from that year
         (r.seasons || []).filter(y => yr === 'all' || y === yr).map(y => {
@@ -69,7 +69,7 @@ function DraftDatesView({ data }) {
       e('div', { key: status, style: { marginBottom: 16 } },
         e('div', { style: { fontFamily: 'Bebas Neue', letterSpacing: 2, color: STATUS_COLOR[status] || 'var(--text3)', marginBottom: 8 } }, STATUS_LABEL[status] || status.toUpperCase()),
         grouped[status].map(r => e('div', { key: r.draft_id, style: { padding: '10px 14px', background: 'var(--surface)', border: `1px solid ${STATUS_COLOR[status] || 'var(--border)'}`, borderRadius: 10, marginBottom: 6 } },
-          e('div', { style: { fontWeight: 700, fontSize: 13 } }, r.league),
+          e('div', { style: { fontWeight: 700, fontSize: 13 } }, e(TitleMark, { r, lead: true }), r.league),
           e('div', { style: { fontSize: 11, color: 'var(--text3)', marginTop: 3 } },
             r.type ? `${r.type} · ` : '',
             r.start_time ? new Date(r.start_time).toLocaleString() : 'Date TBD'
@@ -86,7 +86,7 @@ function LiveDraftView({ data }) {
   return e('div', null,
     data.results.map(r => e(Card, { key: r.draft_id, borderColor: 'var(--accent2)' },
       e('div', { className: 'card-header' },
-        e('div', null, e('div', { className: 'card-title' }, r.league), e('div', { className: 'card-subtitle' }, `${r.team ? r.team + ' · ' : ''}${r.status === 'drafting' ? '🔴 Live' : '⏸ Paused'}`)),
+        e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), e('div', { className: 'card-subtitle' }, `${r.team ? r.team + ' · ' : ''}${r.status === 'drafting' ? '🔴 Live' : '⏸ Paused'}`)),
         e('div', { style: { textAlign: 'right' } },
           e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.4rem', color: 'var(--accent2)' } }, `Pick ${r.current_pick}`),
           e('div', { style: { fontSize: 11, color: 'var(--text2)' } }, `On clock: ${r.picks_on_clock}`)
@@ -131,7 +131,7 @@ function AgeProfileView({ data }) {
       e('summary', { style: { cursor: 'pointer', listStyle: 'none' } },
         e('div', { style: { display: 'flex', alignItems: 'center', gap: 10 } },
           e('div', { style: { flex: 1, minWidth: 0 } },
-            e('div', { style: { fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.league),
+            e('div', { style: { fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, e(TitleMark, { r, lead: true }), r.league),
             e('div', { style: { fontSize: 11, color: 'var(--text2)' } }, `${r.team} · ${r.aging_points_pct}% of core pts aging · ${r.young_assets} players ≤24`)),
           r.record && e('div', { style: { textAlign: 'center', minWidth: 46 } },
             e('div', { style: { fontSize: 14, fontWeight: 800, color: r.win_pct == null ? 'var(--text2)' : r.win_pct > 0.5 ? 'var(--accent)' : r.win_pct < 0.5 ? 'var(--accent2)' : 'var(--text2)' } }, r.record),

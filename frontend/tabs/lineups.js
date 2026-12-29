@@ -5,7 +5,7 @@
 const doneCard = (r, idx, total, D) => e('div', { key: r.league, onClick: () => D.expand(r), role: 'button', style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', marginBottom: 6, cursor: 'pointer',
     background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, opacity: 0.6 } },
   idx != null && e('span', { style: { fontFamily: 'Bebas Neue', fontSize: '1.2rem', color: 'var(--text3)', minWidth: 28, textAlign: 'center' } }, idx + 1),
-  e('span', { style: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.league),
+  e('span', { style: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, e(TitleMark, { r, lead: true }), r.league),
   e('span', { style: { fontSize: 12, fontWeight: 800, color: 'var(--text3)', border: '1px solid var(--border)', borderRadius: 8, padding: '4px 10px', whiteSpace: 'nowrap' } }, '⊘ Ignored'),
   e('span', { style: { fontSize: 14, color: 'var(--text3)' } }, '▾'));
 // shown at the top of an ignored card you've opened again
@@ -28,9 +28,9 @@ function FixRow({ r, idx, selected, onClick }) {
   return e('button', { className: 'sb-row', onClick, 'aria-pressed': !!selected,
       style: { background: selected ? '#f2f6ff' : undefined, borderLeft: `4px solid ${selected ? 'var(--accent4)' : 'transparent'}` } },
     e('span', { style: { fontFamily: 'Bebas Neue', fontSize: 20, color: '#8a94a6', minWidth: 20, textAlign: 'center' } }, idx + 1),
-    firstStart ? e(PlayerPic, { p: firstStart.player, size: 36 }) : e(LeaguePic, { avatar: r.avatar, name: r.league, size: 36 }),
+    firstStart ? e(PlayerPic, { p: firstStart.player, size: 36 }) : e(LeaguePic, { avatar: r.avatar, name: r.league, lid: r.league_id, size: 36 }),
     e('span', { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 } },
-      e('span', { style: { fontSize: 14, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, r.league),
+      e('span', { style: { fontSize: 14, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, e(TitleMark, { r, lead: true }), r.league),
       e('span', { style: { fontSize: 12, color: 'var(--text3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, moveLine(r))),
     gain && e('span', { style: { fontFamily: 'Bebas Neue', fontSize: 20, color: r.lineup_only ? 'var(--accent4)' : 'var(--accent)', background: r.lineup_only ? '#e6efff' : '#e3f6ee', borderRadius: 8, padding: '1px 8px' } }, gain));
 }
@@ -87,7 +87,7 @@ function OptimalLineupView({ data }) {
           e('div', { style: { minWidth: 34, textAlign: 'center', flexShrink: 0 } },
             e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.6rem', lineHeight: 1, color: 'var(--accent3)' } }, idx + 1),
             e('div', { style: { fontSize: 9, color: 'var(--text3)', whiteSpace: 'nowrap' } }, `of ${data.results.length}`)),
-          e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team))),
+          e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team))),
         e('div', { style: { textAlign: 'right' } },
           e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.6rem', color: 'var(--accent)' } }, r.optimal_pts?.toFixed(1)),
           e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, 'optimal pts'),
@@ -145,7 +145,7 @@ function UpgradeRecsView({ data }) {
     ),
     hasUpgrades.map(r => e(Card, { key: r.league, borderColor: 'var(--accent3)' },
       e('div', { className: 'card-header' },
-        e('div', null, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+        e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
         e('div', { style: { textAlign: 'right' } },
           e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.8rem', color: 'var(--accent3)', lineHeight: 1 } }, `+${r.gain?.toFixed(1)}`),
           e('div', { style: { fontSize: 11, color: 'var(--text3)' } }, 'floor pts gained')
@@ -180,7 +180,7 @@ function StarterUpgradesView({ data }) {
     ),
     needsWork.map(r => e(Card, { key: r.league, borderColor: 'var(--accent3)' },
       e('div', { className: 'card-header' },
-        e('div', null, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+        e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
         e('div', { style: { display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' } },
           e(Tag, { color: 'orange' }, `${r.upgrades.length} slot${r.upgrades.length > 1 ? 's' : ''} to upgrade`),
           r.upgrades.some(u => u.zero_projection) && e(Tag, { color: 'red' }, `0️⃣ ${r.upgrades.filter(u => u.zero_projection).length} zero-pt`),
@@ -247,7 +247,7 @@ function BenchVsFaView({ data }) {
       e(StatTile, { value: fine.length, label: 'Roster Fine', color: 'var(--accent)' })),
     hasWork.map(r => e(Card, { key: r.league, borderColor: r.drops.length ? 'var(--accent2)' : 'var(--accent4)' },
       e('div', { className: 'card-header' },
-        e('div', null, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+        e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
         e('div', { style: { display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' } },
           r.drops.length > 0 && e(Tag, { color: 'red' }, `${r.drops.length} drop${r.drops.length > 1 ? 's' : ''}`),
           r.ir_moves.length > 0 && e(Tag, { color: 'blue' }, `${r.ir_moves.length} to IR`))),
@@ -312,7 +312,7 @@ function WaiverWatchView({ data }) {
     ),
     data.results?.filter(r => r.candidates?.length).map(r => e(Card, { key: r.league, borderColor: 'var(--accent3)' },
       e('div', { className: 'card-header' },
-        e('div', null, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+        e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
         e('div', { style: { textAlign: 'right' } },
           e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.4rem', color: 'var(--accent)' } }, `+${r.best_gain}`),
           e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `${r.total_candidates} candidate${r.total_candidates === 1 ? '' : 's'}`)
@@ -339,7 +339,7 @@ function AlertsView({ data, type }) {
       collapseBar(r, D),
       D.changed(r) && e(ChangedNote),
       e('div', { className: 'card-header' },
-        e('div', null, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+        e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
         e(Tag, { color: 'red' }, `${(r.injured || r.questionable || r.on_bye || r.zero_starters || []).length} flagged`)
       ),
       (r.injured || r.questionable || r.on_bye || r.zero_starters || []).map(p =>
@@ -377,7 +377,7 @@ function SuperflexView({ data }) {
       collapseBar(r, D),
       D.changed(r) && e(ChangedNote),
       e('div', { className: 'card-header' },
-        e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+        e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
         e(Tag, { color: r.fix ? 'red' : 'orange' }, r.fix ? 'SWAP' : 'CHECK')),
       r.flagged.map(f => e('div', { key: f.id, style: { padding: '8px 0', borderTop: '1px solid var(--border)' } },
         e('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
@@ -460,7 +460,7 @@ function WeatherWatchView({ data }) {
           e('div', { style: { minWidth: 34, textAlign: 'center', flexShrink: 0 } },
             e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.6rem', lineHeight: 1, color: 'var(--accent3)' } }, idx + 1),
             e('div', { style: { fontSize: 9, color: 'var(--text3)', whiteSpace: 'nowrap' } }, `of ${upd.length}`)),
-          e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team))),
+          e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team))),
         e('div', { style: { textAlign: 'right' } },
           e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.6rem', color: 'var(--accent)' } }, `+${r.swaps.reduce((t, w) => t + w.gain, 0).toFixed(1)}`),
           e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, 'pts after weather'))),
@@ -505,7 +505,7 @@ function KDefLeaguesView({ data }) {
       x.backup ? ` · backup ${x.backup.name} (${x.backup.proj})` : x.issue ? ' · no backup — check waivers' : ''));
   const card = r => e(Card, { key: r.league, borderColor: r.issues ? 'var(--accent2)' : 'var(--accent)' },
     e('div', { className: 'card-header' },
-      e('div', null, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+      e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
       e('div', { style: { fontSize: 11, color: 'var(--text3)', textAlign: 'right' } }, [r.k_slots ? `${r.k_slots} K` : null, r.def_slots ? `${r.def_slots} DEF` : null].filter(Boolean).join(' · '))),
     r.slots.map(slotRow));
   return e('div', null,

@@ -146,7 +146,74 @@ function Pic({ src, name, size = 36, round = true, dark, person }) {
     src && !bad ? e('img', { src, alt: '', loading: 'lazy', onError: () => setBad(true) }) : initialsOf(name, person));
 }
 const PlayerPic = ({ p, size }) => e(Pic, { src: playerImg(p && (p.id || p.player_id)), name: p && p.name, size, person: true });
-const LeaguePic = ({ avatar, name, size }) => e(Pic, { src: avatarImg(avatar), name, size, round: false });
+// ── CHAMPIONSHIPS: gold crown on leagues you won (this season + past seasons) ─────────────
+// Loaded once per session from /analysis/titles (asks again while past seasons are still being looked up).
+const Titles = {
+  data: null, user: null, timer: null,
+  key: u => `_titles.${(u || '').toLowerCase()}`,
+  of(r) {
+    if (!this.data || !r) return null;
+    const lid = typeof r === 'string' ? r : (r.league_id || r.id);
+    if (lid && this.data.leagues[lid]) return this.data.leagues[lid];
+    const nm = String((typeof r === 'string' ? r : r.league || r.name) || '').trim().toLowerCase();
+    return nm ? this.data.byName[nm] || null : null;
+  },
+  set(d) {
+    const byName = {};
+    Object.values(d.leagues || {}).forEach(t => { if (t.league) byName[t.league.trim().toLowerCase()] = t; });
+    this.data = { ...d, byName };
+    window.dispatchEvent(new Event('ff:titles'));
+  },
+  async load(username, tries = 0) {
+    if (!username) return;
+    if (this.user !== username) { this.user = username; clearTimeout(this.timer);
+      try { const c = JSON.parse(localStorage.getItem('ff.' + this.key(username)) || 'null'); if (c) this.set(c); } catch (_) {} }
+    try {
+      const d = await API.post('/analysis/titles', { username });
+      if (this.user !== username) return;
+      this.set(d);
+      try { localStorage.setItem('ff.' + this.key(username), JSON.stringify(d)); } catch (_) {}
+      if (d.pending && tries < 30) this.timer = setTimeout(() => this.load(username, tries + 1), 15000);
+    } catch (_) { if (tries < 3) this.timer = setTimeout(() => this.load(username, tries + 1), 30000); }
+  },
+};
+function useTitles() {
+  const [, setV] = useState(0);
+  useEffect(() => { const h = () => setV(x => x + 1); window.addEventListener('ff:titles', h); return () => window.removeEventListener('ff:titles', h); }, []);
+  return Titles;
+}
+const GOLD = { fill: '#FFC400', light: '#FFE36E', dark: '#B07800', ring: '#FFB800' };
+// a bright gold crown (SVG so it looks the same on every device)
+const Crown = ({ size = 16, hollow, style }) => e('svg', { width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': true, style: { display: 'inline-block', flex: 'none', ...style } },
+  e('path', { d: 'M3 8.5 L7.5 12.5 L12 4.5 L16.5 12.5 L21 8.5 L19.2 18.5 H4.8 Z', fill: hollow ? 'none' : GOLD.fill, stroke: GOLD.dark, strokeWidth: 1.6, strokeLinejoin: 'round' }),
+  !hollow && e('path', { d: 'M6.2 15.2 H17.8', stroke: GOLD.light, strokeWidth: 1.4, strokeLinecap: 'round' }),
+  e('rect', { x: 4.6, y: 18.8, width: 14.8, height: 2.4, rx: 0.8, fill: hollow ? 'none' : GOLD.fill, stroke: GOLD.dark, strokeWidth: 1.2 }),
+  [[3, 8.5], [12, 4.5], [21, 8.5]].map(([cx, cy], i) => e('circle', { key: i, cx, cy, r: 1.7, fill: hollow ? '#fff' : GOLD.light, stroke: GOLD.dark, strokeWidth: 1.1 })));
+const titleTip = t => t ? [t.champion ? `Champion ${t.titles[0]}` : null, t.titles.length ? `Titles: ${t.titles.join(', ')}` : null, t.live === 'final' ? 'In the championship game' : null].filter(Boolean).join(' · ') : '';
+const InFinalTag = ({ style }) => e('span', { style: { fontSize: 10, fontWeight: 800, letterSpacing: 0.5, color: GOLD.dark, border: `1.5px solid ${GOLD.ring}`, background: '#FFF6D6',
+  borderRadius: 6, padding: '1px 6px', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 3, ...style } }, e(Crown, { size: 11 }), 'IN FINAL');
+// next to a league name: crown (+ ×N titles) for this season's champion · hollow crown + count for past titles only · IN FINAL tag
+function TitleMark({ r, size = 16, lead }) {
+  const T = useTitles(), t = T.of(r);
+  if (!t) return null;
+  const n = t.titles.length;
+  if (!(t.champion || n > 0 || (!lead && t.live === 'final'))) return null;
+  return e('span', { title: titleTip(t), style: { display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle', ...(lead ? { marginRight: 5 } : { marginLeft: 6 }) } },
+    (t.champion || n > 0) && e(Crown, { size, hollow: !t.champion }),
+    (t.champion ? n > 1 : n > 0) && e('span', { style: { fontSize: 11, fontWeight: 800, color: GOLD.dark } }, `×${n}`),
+    t.live === 'final' && !lead && e(InFinalTag, { style: { marginLeft: 2 } }));
+}
+// league avatar; this season's champion gets the crown on top and a gold ring, a league in its final gets a gold ring
+function LeaguePic({ avatar, name, size, lid }) {
+  const T = useTitles(), t = T.of(lid || name);
+  const pic = e(Pic, { src: avatarImg(avatar), name, size, round: false });
+  if (!t || !(t.champion || t.live === 'final')) return pic;
+  const cs = Math.max(17, Math.round(size * 0.58));
+  return e('span', { title: titleTip(t), style: { position: 'relative', display: 'inline-flex', flex: 'none', borderRadius: Math.round(size * 0.28) + 2,
+      boxShadow: `0 0 0 2px #fff, 0 0 0 ${t.champion ? 4 : 3.5}px ${GOLD.ring}`, marginTop: t.champion ? Math.round(cs * 0.45) : 0 } },
+    pic,
+    t.champion && e('span', { style: { position: 'absolute', top: -Math.round(cs * 0.82), left: '50%', transform: 'translateX(-50%) rotate(-10deg)', lineHeight: 0, filter: 'drop-shadow(0 1px 1px rgba(120,80,0,.35))' } }, e(Crown, { size: cs })));
+}
 
 // iPad landscape / desktop: side menu and wider layouts
 const WIDE_Q = '(min-width: 900px)';
@@ -703,6 +770,7 @@ function App() {
   const [results, setResults] = useState({});              // resultKey -> { loading, data, error, at }
   const [favorites, setFavorites] = useState(() => store.get('favorites', []));
   const syncTick = useSyncTick();
+  useEffect(() => { if (username) Titles.load(username); }, [username]);
   useEffect(() => { if (syncTick) { setFavorites(store.get('favorites', [])); setInputs(store.get('inputs', {})); } }, [syncTick]);
   const [sheet, setSheet] = useState(null);                // 'week' | 'settings' | null
   const [hub, setHub] = useState(null);                    // one-league page: a scoreboard row

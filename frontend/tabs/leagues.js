@@ -78,7 +78,7 @@ function SeasonRecordsView({ data }) {
       e('table', { style: { width: '100%', borderCollapse: 'collapse' } },
         e('thead', null, e('tr', null, cols.map(th))),
         e('tbody', null, rows.map(r => e('tr', { key: r.league },
-          td(e('div', null, e('div', { style: { fontWeight: 700, maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' } }, r.league), e('div', { style: { fontSize: 10, color: 'var(--text3)', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' } }, `${r.team}${r.rank ? ` · #${r.rank}/${r.total_teams}` : ''}`)), 'left', { whiteSpace: 'normal' }),
+          td(e('div', null, e('div', { style: { fontWeight: 700, maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' } }, e(TitleMark, { r, lead: true }), r.league), e('div', { style: { fontSize: 10, color: 'var(--text3)', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' } }, `${r.team}${r.rank ? ` · #${r.rank}/${r.total_teams}` : ''}`)), 'left', { whiteSpace: 'normal' }),
           td(r.record, 'right', { fontWeight: 700, color: recColor(r.win_pct) }),
           td(r.pf.toFixed(1), 'right'),
           td(r.pa.toFixed(1), 'right'),
@@ -117,7 +117,7 @@ function PlayoffOddsView({ data }) {
       const maxH = Math.max(...hist.map(([, v]) => v), 1);
       return e(Card, { key: r.league, borderColor: r.color },
         e('div', { className: 'card-header' },
-          e('div', null, e('div', { className: 'card-title' }, r.league), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+          e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
           e('div', { style: { textAlign: 'right' } },
             e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.6rem', color: r.color } }, `${r.playoff_pct}%`),
             e('div', { style: { fontSize: 10, color: r.color, fontWeight: 700 } }, r.status)
@@ -167,7 +167,7 @@ function SeasonForecastView({ data }) {
       return e('div', { key: r.league, style: { marginBottom: 12, padding: '12px 14px', background: 'var(--surface)', border: '1px solid var(--border)', borderLeft: `3px solid ${barColor}`, borderRadius: 10 } },
         e('div', { style: { display: 'flex', justifyContent: 'space-between', marginBottom: 6 } },
           e('div', null,
-            e('div', { style: { fontWeight: 700, fontSize: 14 } }, r.league),
+            e('div', { style: { fontWeight: 700, fontSize: 14 } }, e(TitleMark, { r, lead: true }), r.league),
             e('div', { style: { fontSize: 11, color: 'var(--text2)', marginTop: 2 } }, `${r.team ? r.team + ' · ' : ''}Current: ${r.current_record}`)
           ),
           e('div', { style: { textAlign: 'right' } },
@@ -198,7 +198,7 @@ function TradeDeadlinesView({ data }) {
   const WIN = { Closing: 'var(--accent2)', 'Win now': 'var(--accent3)', Open: 'var(--accent4)', Rising: 'var(--accent)' };
   const leagueRow = r => e('div', { key: r.league_id, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: '1px solid var(--border)' } },
     e('div', { style: { flex: 1, minWidth: 0 } },
-      e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.league),
+      e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, e(TitleMark, { r, lead: true }), r.league),
       e('div', { style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
         `${r.team} · #${r.rank}/${r.teams}${r.in_playoff_spot ? ' · playoff spot' : ''}`)),
     e('div', { style: { textAlign: 'center', minWidth: 44 } },
@@ -234,7 +234,7 @@ function TradeDeadlinesView({ data }) {
     data.passed?.length > 0 && e('details', { className: 'card', style: { borderLeft: '3px solid var(--text3)' } },
       e('summary', { style: { cursor: 'pointer', fontSize: 13, fontWeight: 700, color: 'var(--text3)' } }, `🔒 Deadline passed (${data.passed.length})`),
       data.passed.map(r => e('div', { key: r.league_id, style: { display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12, padding: '6px 0', borderBottom: '1px solid var(--border)', color: 'var(--text2)' } },
-        e('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.league),
+        e('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, e(TitleMark, { r, lead: true }), r.league),
         e('span', { style: { whiteSpace: 'nowrap' } }, `week ${r.deadline_week} · ${r.record}${r.core_age != null ? ` · age ${r.core_age}` : ''}`)))),
     data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note));
 }
@@ -288,7 +288,7 @@ function RecentTradesView({ data }) {
     leagues.map(l => e(Card, { key: l.league_id, borderColor: l.mine ? 'var(--accent)' : 'var(--border)' },
       e('div', { className: 'card-header', style: { marginBottom: 6 } },
         e('div', { style: { minWidth: 0 } },
-          e('div', { className: 'card-title', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, l.league),
+          e('div', { className: 'card-title', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, l.league, e(TitleMark, { r: l })),
           e('div', { className: 'card-subtitle' }, l.my_team)),
         e('div', { style: { textAlign: 'right', whiteSpace: 'nowrap' } },
           l.mine ? e('div', { style: { fontSize: 12, fontWeight: 800, color: 'var(--accent)' } }, `⭐ ${l.mine} yours`) : null,
@@ -313,7 +313,7 @@ function PlayoffCalendarView({ data }) {
     return e('div', { key: r.league_id, style: { padding: '9px 0', borderBottom: '1px solid var(--border)' } },
       e('div', { style: { display: 'flex', alignItems: 'center', gap: 10 } },
         e('div', { style: { flex: 1, minWidth: 0 } },
-          e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.league),
+          e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, e(TitleMark, { r, lead: true }), r.league),
           e('div', { style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
             `${r.team} · ${r.record} · ${r.playoff_teams} make it${r.byes ? `, ${r.byes} bye${r.byes > 1 ? 's' : ''}` : ''}`)),
         e('div', { style: { textAlign: 'right', maxWidth: '48%' } },

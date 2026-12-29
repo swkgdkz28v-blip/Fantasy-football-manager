@@ -64,6 +64,13 @@ SCHEMA = [
         updated_at BIGINT NOT NULL,
         PRIMARY KEY (user_id, key)
     )""",
+    """CREATE TABLE IF NOT EXISTS league_finals (
+        league_id TEXT PRIMARY KEY,
+        season TEXT,
+        previous_league_id TEXT,
+        champion_owners TEXT,
+        checked_at BIGINT
+    )""",
     "CREATE INDEX IF NOT EXISTS user_data_updated_idx ON user_data(user_id, updated_at)",
     "CREATE INDEX IF NOT EXISTS credentials_user_idx ON credentials(user_id)",
     "CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions(user_id)",

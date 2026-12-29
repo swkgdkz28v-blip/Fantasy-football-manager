@@ -164,10 +164,15 @@ const Titles = {
     this.data = { ...d, byName };
     window.dispatchEvent(new Event('ff:titles'));
   },
+  // last known crowns show straight away; the fresh check runs later (see App)
+  showCached(username) {
+    if (!username || this.user === username) return;
+    this.user = username; clearTimeout(this.timer);
+    try { const c = JSON.parse(localStorage.getItem('ff.' + this.key(username)) || 'null'); if (c) this.set(c); } catch (_) {}
+  },
   async load(username, tries = 0) {
     if (!username) return;
-    if (this.user !== username) { this.user = username; clearTimeout(this.timer);
-      try { const c = JSON.parse(localStorage.getItem('ff.' + this.key(username)) || 'null'); if (c) this.set(c); } catch (_) {} }
+    this.showCached(username);
     try {
       const d = await API.post('/analysis/titles', { username });
       if (this.user !== username) return;
@@ -768,8 +773,9 @@ function App() {
   const [results, setResults] = useState({});              // resultKey -> { loading, data, error, at }
   const [favorites, setFavorites] = useState(() => store.get('favorites', []));
   const syncTick = useSyncTick();
-  // crowns load a few seconds after Today, so they never hold up the scoreboard
-  useEffect(() => { if (!username) return; const t = setTimeout(() => Titles.load(username), 6000); return () => clearTimeout(t); }, [username]);
+  // crowns: show the last known ones now, refresh a minute later — after Today's burst of Sleeper requests has
+  // cleared the app's 900-a-minute limit, so the check can never slow Today down
+  useEffect(() => { if (!username) return; Titles.showCached(username); const t = setTimeout(() => Titles.load(username), 65000); return () => clearTimeout(t); }, [username]);
   useEffect(() => { if (syncTick) { setFavorites(store.get('favorites', [])); setInputs(store.get('inputs', {})); } }, [syncTick]);
   const [sheet, setSheet] = useState(null);                // 'week' | 'settings' | null
   const [hub, setHub] = useState(null);                    // one-league page: a scoreboard row

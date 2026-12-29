@@ -60,19 +60,24 @@ def _title_game(bk: list):
     return main[0] if main else None
 
 
-def _round_scores(bk, st, start, by_week):
-    """{m: {roster_id: points}} for bracket games whose weeks are all finished (two-week rounds add up)."""
+def _game_weeks(bk, st, start, g, rounds=None):
+    """The NFL week(s) a bracket game is played in (two-week rounds, or a two-week final)."""
     rtype = int(st.get("playoff_round_type") or 0)
-    rounds = max((g.get("r") or 0) for g in bk) if bk else 0
+    rounds = rounds or (max((x.get("r") or 0) for x in bk) if bk else 0)
+    rr = g.get("r") or 1
+    if rtype == 2:
+        return [start + (rr - 1) * 2, start + (rr - 1) * 2 + 1]
+    if rtype == 1 and rr == rounds:
+        return [start + rr - 1, start + rr]
+    return [start + rr - 1]
+
+
+def _round_scores(bk, st, start, by_week, rounds=None):
+    """{m: {roster_id: points}} for bracket games whose weeks are all finished (two-week rounds add up)."""
+    rounds = rounds or (max((g.get("r") or 0) for g in bk) if bk else 0)
     out = {}
     for g in bk or []:
-        rr = g.get("r") or 1
-        if rtype == 2:
-            wks = [start + (rr - 1) * 2, start + (rr - 1) * 2 + 1]
-        elif rtype == 1 and rr == rounds:
-            wks = [start + rr - 1, start + rr]
-        else:
-            wks = [start + rr - 1]
+        wks = _game_weeks(bk, st, start, g, rounds)
         if not all(w in by_week for w in wks):
             continue
         pts = {}
@@ -94,7 +99,23 @@ async def _week_over(season, week) -> bool:
     return max(str(g.get("date") or "")[:10] for g in games) < today
 
 
+_season_cache: dict = {}      # username → (expires, result)
+
+
 async def _this_season(username: str):
+    """Cached 10 minutes per user (crowns + Trophies share it)."""
+    k = username.strip().lower()
+    hit = _season_cache.get(k)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    res = await _this_season_calc(username)
+    if len(_season_cache) > 500:
+        _season_cache.clear()
+    _season_cache[k] = (time.time() + 600, res)
+    return res
+
+
+async def _this_season_calc(username: str):
     """[(league, my roster or None, champion? True/False/None, live 'final'|None)] for this season's leagues."""
     user, nfl_state, season, current_week, leagues, _players = await get_user_context(username, warm=False)
     me_id = user["user_id"]
@@ -117,10 +138,16 @@ async def _this_season(username: str):
             return lg, my, None, None
         scores = {}
         if g.get("w") is None:
+            # Sleeper hasn't recorded the final yet. Only if I could be in it, fetch just the title game's week(s),
+            # and only once they're over — earlier rounds are already recorded by the time the final is played.
+            R0 = _bracket_resolver(bk)
+            if not (R0["could_be"](g.get("t1"), g.get("t1_from"), me) or R0["could_be"](g.get("t2"), g.get("t2_from"), me)):
+                return lg, my, False, None
             last = current_week if week_over else current_week - 1
-            weeks = list(range(start, min(last, 18) + 1))
-            mus = await asyncio.gather(*[get_matchups(lid, w) for w in weeks])
-            scores = _round_scores(bk, st, start, dict(zip(weeks, mus)))
+            weeks = [w for w in _game_weeks(bk, st, start, g) if w <= last]
+            if weeks and len(weeks) == len(_game_weeks(bk, st, start, g)):
+                mus = await asyncio.gather(*[get_matchups(lid, w) for w in weeks])
+                scores = _round_scores([g], st, start, dict(zip(weeks, mus)), rounds=max((x.get("r") or 0) for x in bk))
         R = _bracket_resolver(bk, scores)
         winner, _ = R["outcome"](g.get("m"))
         if winner is not None:

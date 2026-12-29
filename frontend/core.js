@@ -192,15 +192,13 @@ const Crown = ({ size = 16, hollow, style }) => e('svg', { width: size, height: 
 const titleTip = t => t ? [t.champion ? `Champion ${t.titles[0]}` : null, t.titles.length ? `Titles: ${t.titles.join(', ')}` : null, t.live === 'final' ? 'In the championship game' : null].filter(Boolean).join(' · ') : '';
 const InFinalTag = ({ style }) => e('span', { style: { fontSize: 10, fontWeight: 800, letterSpacing: 0.5, color: GOLD.dark, border: `1.5px solid ${GOLD.ring}`, background: '#FFF6D6',
   borderRadius: 6, padding: '1px 6px', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 3, ...style } }, e(Crown, { size: 11 }), 'IN FINAL');
-// next to a league name: crown (+ ×N titles) for this season's champion · hollow crown + count for past titles only · IN FINAL tag
+// next to a league name: crown for this season's champion · IN FINAL tag while in the title game
 function TitleMark({ r, size = 16, lead }) {
   const T = useTitles(), t = T.of(r);
   if (!t) return null;
-  const n = t.titles.length;
-  if (!(t.champion || n > 0 || (!lead && t.live === 'final'))) return null;
+  if (!(t.champion || (!lead && t.live === 'final'))) return null;
   return e('span', { title: titleTip(t), style: { display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle', ...(lead ? { marginRight: 5 } : { marginLeft: 6 }) } },
-    (t.champion || n > 0) && e(Crown, { size, hollow: !t.champion }),
-    (t.champion ? n > 1 : n > 0) && e('span', { style: { fontSize: 11, fontWeight: 800, color: GOLD.dark } }, `×${n}`),
+    t.champion && e(Crown, { size }),
     t.live === 'final' && !lead && e(InFinalTag, { style: { marginLeft: 2 } }));
 }
 // league avatar; this season's champion gets the crown on top and a gold ring, a league in its final gets a gold ring
@@ -232,7 +230,7 @@ const TAB_ICON_D = {
   roster: 'M16 19v-1a4 4 0 0 0-8 0v1M12 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
   playoffs: 'M8 4h8v5a4 4 0 0 1-8 0zM12 13v4M8 20h8M8 6H5a3 3 0 0 0 3 3M16 6h3a3 3 0 0 1-3 3',
   dynasty: 'M4 19h16M6 16V9M10 16V5M14 16v-6M18 16V8', draft: 'M5 4h14v16H5zM9 8h6M9 12h6M9 16h3',
-  leagues: 'M4 5h16v4H4zM4 11h16v4H4zM4 17h16', more: 'M5 12h.01M12 12h.01M19 12h.01',
+  leagues: 'M4 5h16v4H4zM4 11h16v4H4zM4 17h16', trophies: 'M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5zM5 21h14', more: 'M5 12h.01M12 12h.01M19 12h.01',
 };
 const TabIcon = ({ id }) => e('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: id === 'more' ? 3.2 : 2,
   strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, e('path', { d: TAB_ICON_D[id] || TAB_ICON_D.more }));
@@ -365,10 +363,10 @@ const FF = {
     return null;
   },
 };
-const TAB_ORDER = ['today', 'lineups', 'roster', 'playoffs', 'dynasty', 'draft', 'leagues', 'more'];
+const TAB_ORDER = ['today', 'lineups', 'roster', 'playoffs', 'dynasty', 'draft', 'leagues', 'trophies', 'more'];
 const TABS_PHONE = ['today', 'lineups', 'roster', 'playoffs', 'more'];          // Dynasty, Draft and Leagues live under More on a phone
-const TABS_WIDE = ['today', 'lineups', 'roster', 'playoffs', 'dynasty', 'draft', 'leagues'];
-const UNDER_MORE = ['dynasty', 'draft', 'leagues'];
+const TABS_WIDE = ['today', 'lineups', 'roster', 'playoffs', 'dynasty', 'draft', 'leagues', 'trophies'];
+const UNDER_MORE = ['trophies', 'dynasty', 'draft', 'leagues'];   // Trophies first: it's the only one-screen tab
 // Badge helper for tab files: count → coloured pill on the list row (only after the feature has run this session)
 const cnt = (n, color) => n == null ? null : (n === 0 ? { n: '✓', color: 'green' } : { n, color });
 
@@ -770,7 +768,8 @@ function App() {
   const [results, setResults] = useState({});              // resultKey -> { loading, data, error, at }
   const [favorites, setFavorites] = useState(() => store.get('favorites', []));
   const syncTick = useSyncTick();
-  useEffect(() => { if (username) Titles.load(username); }, [username]);
+  // crowns load a few seconds after Today, so they never hold up the scoreboard
+  useEffect(() => { if (!username) return; const t = setTimeout(() => Titles.load(username), 6000); return () => clearTimeout(t); }, [username]);
   useEffect(() => { if (syncTick) { setFavorites(store.get('favorites', [])); setInputs(store.get('inputs', {})); } }, [syncTick]);
   const [sheet, setSheet] = useState(null);                // 'week' | 'settings' | null
   const [hub, setHub] = useState(null);                    // one-league page: a scoreboard row
@@ -863,6 +862,9 @@ function App() {
     if (hub) { setHub(null); }
     if (id === visibleTab(tab) && open[id]) { closeFeature(); return; }    // tap active tab = back to its list
     setTab(id); window.scrollTo(0, 0);
+    // a tab with a single screen (Trophies) opens it straight away
+    const t = FF.tabs.find(x => x.id === id), only = t && t.groups.flatMap(g => g.features);
+    if (only && only.length === 1 && !open[id]) openFeature(only[0], id);
   };
   // the tab a feature belongs to, as shown right now
   const tabOfFeature = fid => { const f = FF.feature(fid); return f ? visibleTab(f.tabId) : 'today'; };

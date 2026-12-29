@@ -71,6 +71,17 @@ SCHEMA = [
         champion_owners TEXT,
         checked_at BIGINT
     )""",
+    "ALTER TABLE league_finals ADD COLUMN IF NOT EXISTS name TEXT",
+    "ALTER TABLE league_finals ADD COLUMN IF NOT EXISTS avatar TEXT",
+    "ALTER TABLE league_finals ADD COLUMN IF NOT EXISTS wins INT",
+    "ALTER TABLE league_finals ADD COLUMN IF NOT EXISTS losses INT",
+    "ALTER TABLE league_finals ADD COLUMN IF NOT EXISTS ties INT",
+    "ALTER TABLE league_finals ADD COLUMN IF NOT EXISTS fpts DOUBLE PRECISION",
+    """CREATE TABLE IF NOT EXISTS jobs (
+        name TEXT PRIMARY KEY,
+        last_run BIGINT,
+        note TEXT
+    )""",
     "CREATE INDEX IF NOT EXISTS user_data_updated_idx ON user_data(user_id, updated_at)",
     "CREATE INDEX IF NOT EXISTS credentials_user_idx ON credentials(user_id)",
     "CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions(user_id)",

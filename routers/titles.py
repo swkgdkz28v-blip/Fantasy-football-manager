@@ -1,58 +1,51 @@
-"""Championships: which leagues you won this season, which past seasons you won, and whether you're in a final now.
+"""Championships and the trophy case.
 
-- This season: the winners bracket's title game (Sleeper marks it p=1). If Sleeper hasn't recorded the result yet,
-  it's decided from the playoff weeks' scores once those weeks are over (same rule as the Playoff tracker).
-- Past seasons: each league links to last year's league (previous_league_id). For every finished season the
-  champion's owner ids are saved once in the database (league_finals) — finished brackets never change, so each
-  past season costs Sleeper calls only the first time anyone looks. That walk runs in the background; the app
-  shows what's known and asks again until it's done.
-- Titles count only when you owned the winning team (owner or co-owner), not a team you took over later.
+- This season (live, cheap): each league's title game in the winners bracket (Sleeper marks it p=1). If Sleeper
+  hasn't recorded the result yet, it's decided from the playoff weeks' scores once those weeks are over.
+  Gives the crown on cards and the IN FINAL tag.
+- Past seasons (overnight only): at about 4 AM Eastern the server goes through every finished season of every
+  league each account's Sleeper user was in (Sleeper lists a user's leagues by season, so leagues you've since
+  left count too) and saves each season's champion once in league_finals. It runs in a slow lane (2 requests at
+  a time, ~100 a minute) and never during a page load. Finished seasons never change, so each is looked up once.
+- Reading past titles (league page shelf, Trophies tab) is database-only: no Sleeper calls.
+- A title counts only when you owned or co-owned the winning team that season.
 """
 import asyncio
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from routers.analysis import _bracket_fill, _bracket_resolver, _ET
 from services.db import DB
-from services.sleeper_client import (BASE_URL, _get, get_bracket, get_matchups, get_rosters, get_schedule,
+from services.sleeper_client import (get_bracket, get_leagues, get_matchups, get_rosters, get_schedule, get_user,
                                      get_user_context)
 
 router = APIRouter(prefix="/api")
+
+FIRST_SEASON = 2017          # Sleeper's first fantasy football season
+JOB = "trophies"
 
 
 class TitlesRequest(BaseModel):
     username: str
 
 
-# ── storage for finished past seasons (database, or memory when running without one) ──
-_mem_finals: dict = {}
-
-
-async def _finals_get(ids: list) -> dict:
-    if not ids:
-        return {}
-    if DB.pool is not None:
-        rows = await DB.fetch("SELECT league_id, season, previous_league_id, champion_owners FROM league_finals WHERE league_id = ANY($1::text[])", ids)
-        return {r["league_id"]: {**r, "champion_owners": json.loads(r["champion_owners"] or "[]")} for r in rows}
-    return {i: _mem_finals[i] for i in ids if i in _mem_finals}
-
-
-async def _finals_put(row: dict):
-    if DB.pool is not None:
-        await DB.execute("""INSERT INTO league_finals (league_id, season, previous_league_id, champion_owners, checked_at)
-                            VALUES ($1, $2, $3, $4, $5) ON CONFLICT (league_id) DO NOTHING""",
-                         row["league_id"], row["season"], row["previous_league_id"], json.dumps(row["champion_owners"]), int(time.time()))
-    else:
-        _mem_finals[row["league_id"]] = row
-
-
 def _prev_id(lg: dict):
     p = str(lg.get("previous_league_id") or "")
     return p if p and p != "0" else None
+
+
+def _owners(roster: dict) -> list:
+    return [x for x in [roster.get("owner_id"), *(roster.get("co_owners") or [])] if x]
+
+
+def _record(roster: dict) -> dict:
+    s = roster.get("settings") or {}
+    pts = float(s.get("fpts") or 0) + float(s.get("fpts_decimal") or 0) / 100
+    return {"wins": int(s.get("wins") or 0), "losses": int(s.get("losses") or 0), "ties": int(s.get("ties") or 0), "fpts": round(pts, 2)}
 
 
 def _title_game(bk: list):
@@ -65,10 +58,6 @@ def _title_game(bk: list):
     last = max((g.get("r") or 0) for g in bk)
     main = sorted([g for g in bk if (g.get("r") or 0) == last and not g.get("p")], key=lambda g: g.get("m") or 0)
     return main[0] if main else None
-
-
-def _owners(roster: dict) -> list:
-    return [x for x in [roster.get("owner_id"), *(roster.get("co_owners") or [])] if x]
 
 
 def _round_scores(bk, st, start, by_week):
@@ -105,126 +94,221 @@ async def _week_over(season, week) -> bool:
     return max(str(g.get("date") or "")[:10] for g in games) < today
 
 
-# ── past seasons: walk back through previous_league_id, saving each finished season once ──
-_walks: dict = {}          # username → running task
+async def _this_season(username: str):
+    """[(league, my roster or None, champion? True/False/None, live 'final'|None)] for this season's leagues."""
+    user, nfl_state, season, current_week, leagues, _players = await get_user_context(username, warm=False)
+    me_id = user["user_id"]
+    week_over = await _week_over(season, current_week)
+
+    async def one(lg):
+        lid = lg["league_id"]
+        st = lg.get("settings") or {}
+        start = int(st.get("playoff_week_start") or 0)
+        if not start or (current_week < start and lg.get("status") != "complete"):
+            return lg, None, None, None          # playoffs haven't started: nothing to fetch
+        bk, rosters = await asyncio.gather(get_bracket(lid, "winners"), get_rosters(lid))
+        my = next((r for r in rosters if me_id in _owners(r)), None)
+        if not bk or not my:
+            return lg, my, None, None
+        me = my.get("roster_id")
+        bk = _bracket_fill(bk)
+        g = _title_game(bk)
+        if not g:
+            return lg, my, None, None
+        scores = {}
+        if g.get("w") is None:
+            last = current_week if week_over else current_week - 1
+            weeks = list(range(start, min(last, 18) + 1))
+            mus = await asyncio.gather(*[get_matchups(lid, w) for w in weeks])
+            scores = _round_scores(bk, st, start, dict(zip(weeks, mus)))
+        R = _bracket_resolver(bk, scores)
+        winner, _ = R["outcome"](g.get("m"))
+        if winner is not None:
+            return lg, my, winner == me, None
+        a, b = R["teams"](g)
+        return lg, my, False, ("final" if me in (a, b) else None)
+
+    return user, season, await asyncio.gather(*[one(lg) for lg in leagues])
 
 
-async def _season_final(league_id: str):
-    """Look one past league up on Sleeper: its season, its previous league, and its champion's owners."""
-    try:
-        lg = await _get(f"{BASE_URL}/league/{league_id}")
-    except Exception:
-        return None
-    if not isinstance(lg, dict) or not lg.get("league_id"):
-        return None
-    row = {"league_id": league_id, "season": str(lg.get("season") or ""), "previous_league_id": _prev_id(lg), "champion_owners": []}
-    if lg.get("status") != "complete":
-        return {**row, "_unfinished": True}
-    bk, rosters = await asyncio.gather(get_bracket(league_id, "winners"), get_rosters(league_id))
-    g = _title_game(_bracket_fill(bk))
-    if g and g.get("w") is not None:
-        champ = next((r for r in rosters if r.get("roster_id") == g["w"]), None)
-        row["champion_owners"] = _owners(champ) if champ else []
-    return row
+# ── saved seasons ─────────────────────────────────────────────────────────────
+async def _finals_get(ids: list) -> dict:
+    if not ids or DB.pool is None:
+        return {}
+    rows = await DB.fetch("SELECT * FROM league_finals WHERE league_id = ANY($1::text[])", ids)
+    return {r["league_id"]: {**r, "champion_owners": json.loads(r["champion_owners"] or "[]")} for r in rows}
 
 
-async def _walk(leagues: list):
-    """Fill league_finals for every past season of these leagues (up to 15 seasons back)."""
-    frontier = [p for p in (_prev_id(lg) for lg in leagues) if p]
-    seen = set()
-    for _depth in range(15):
-        frontier = [f for f in frontier if f not in seen]
-        if not frontier:
-            return
-        seen.update(frontier)
-        known = await _finals_get(frontier)
-        todo = [f for f in frontier if f not in known]
-        fetched = await asyncio.gather(*[_season_final(f) for f in todo])
-        nxt = [k["previous_league_id"] for k in known.values() if k.get("previous_league_id")]
-        for row in fetched:
-            if not row:
-                continue
-            if not row.pop("_unfinished", False):
-                await _finals_put(row)
-            if row.get("previous_league_id"):
-                nxt.append(row["previous_league_id"])
-        frontier = nxt
-
-
-async def _history(leagues: list) -> tuple[dict, bool]:
-    """{current league_id: [(season, champion owner ids)]} from what's saved, and whether anything is missing."""
-    out, missing = {}, False
+async def _history(leagues: list) -> dict:
+    """{current league_id: [(season, champion owner ids)]}, following previous_league_id through saved seasons."""
+    out = {}
     chains = {lg["league_id"]: _prev_id(lg) for lg in leagues}
-    rows_cache: dict = {}
+    seen: dict = {}
     for _depth in range(15):
-        ids = [p for p in chains.values() if p and p not in rows_cache]
-        if not ids:
-            break
-        rows_cache.update(await _finals_get(ids))
+        ids = [p for p in chains.values() if p and p not in seen]
+        if ids:
+            seen.update(await _finals_get(ids))
         nxt = {}
         for cur, p in chains.items():
-            if not p:
-                continue
-            row = rows_cache.get(p)
+            row = seen.get(p) if p else None
             if not row:
-                missing = True
                 continue
             out.setdefault(cur, []).append((row["season"], row["champion_owners"]))
             if row.get("previous_league_id"):
                 nxt[cur] = row["previous_league_id"]
         chains = nxt
-    return out, missing
+        if not chains:
+            break
+    return out
 
 
 @router.post("/analysis/titles")
 async def get_titles(req: TitlesRequest):
-    """Per league: champion this season? · in the title game right now? · every season you won."""
-    user, nfl_state, season, current_week, leagues, _players = await get_user_context(req.username, warm=False)
+    """Per league this season: champion? · in the title game now? · plus past seasons won (saved overnight)."""
+    user, season, rows = await _this_season(req.username)
     me_id = user["user_id"]
-    week_over = await _week_over(season, current_week)
-
-    async def this_season(lg):
-        lid = lg["league_id"]
-        st = lg.get("settings") or {}
-        start = int(st.get("playoff_week_start") or 0)
-        if not start or current_week < start and lg.get("status") != "complete":
-            return lid, None, None
-        bk, rosters = await asyncio.gather(get_bracket(lid, "winners"), get_rosters(lid))
-        if not bk:
-            return lid, None, None
-        my = next((r for r in rosters if me_id in _owners(r)), None)
-        me = my and my.get("roster_id")
-        bk = _bracket_fill(bk)
-        g = _title_game(bk)
-        if not g or me is None:
-            return lid, None, None
-        scores = {}
-        if g.get("w") is None:
-            last = current_week if week_over else current_week - 1
-            weeks = [w for w in range(start, min(last, 18) + 1)]
-            mus = await asyncio.gather(*[get_matchups(lid, w) for w in weeks])
-            scores = _round_scores(bk, st, start, dict(zip(weeks, mus)))
-        R = _bracket_resolver(bk, scores)
-        winner, _loser = R["outcome"](g.get("m"))
-        if winner is not None:
-            return lid, winner == me, None
-        a, b = R["teams"](g)
-        return lid, False, ("final" if me in (a, b) else None)
-
-    now_rows, (hist, missing) = await asyncio.gather(asyncio.gather(*[this_season(lg) for lg in leagues]), _history(leagues))
-    pending = False
-    if missing:
-        t = _walks.get(req.username.lower())
-        if not t or t.done():
-            _walks[req.username.lower()] = asyncio.create_task(_walk(leagues))
-        pending = True
-
+    hist = await _history([lg for lg, *_ in rows]) if DB.pool is not None else {}
     out = {}
-    names = {lg["league_id"]: lg.get("name") for lg in leagues}
-    for lid, champ, live in now_rows:
+    for lg, _my, champ, live in rows:
+        lid = lg["league_id"]
         seasons = sorted({s for s, owners in hist.get(lid, []) if me_id in owners}, reverse=True)
         if champ:
             seasons = [season] + [s for s in seasons if s != season]
         if champ or live or seasons:
-            out[lid] = {"league": names.get(lid), "champion": bool(champ), "live": live, "titles": seasons}
-    return {"season": season, "leagues": out, "pending": pending}
+            out[lid] = {"league": lg.get("name"), "champion": bool(champ), "live": live, "titles": seasons}
+    return {"season": season, "leagues": out, "pending": False}
+
+
+@router.post("/analysis/trophies")
+async def get_trophies(req: TitlesRequest):
+    """Every championship you've won on Sleeper, newest first, with that season's record."""
+    user, season, rows = await _this_season(req.username)
+    me_id = user["user_id"]
+    trophies = {}
+    if DB.pool is not None:
+        saved = await DB.fetch("SELECT * FROM league_finals WHERE champion_owners LIKE $1", f'%"{me_id}"%')
+        for r in saved:
+            if me_id in json.loads(r["champion_owners"] or "[]"):
+                trophies[r["league_id"]] = {"league_id": r["league_id"], "season": r["season"], "league": r.get("name") or "League",
+                                            "avatar": r.get("avatar"), "wins": r.get("wins"), "losses": r.get("losses"),
+                                            "ties": r.get("ties"), "fpts": r.get("fpts"), "current": False}
+    for lg, my, champ, _live in rows:
+        if champ and my:
+            trophies[lg["league_id"]] = {"league_id": lg["league_id"], "season": season, "league": lg.get("name"),
+                                         "avatar": lg.get("avatar"), **_record(my), "current": True}
+    job = await DB.fetchrow("SELECT last_run, note FROM jobs WHERE name = $1", JOB) if DB.pool is not None else None
+    items = sorted(trophies.values(), key=lambda t: (str(t["season"]), t["league"] or ""), reverse=True)
+    by_season = {}
+    for t in items:
+        by_season[t["season"]] = by_season.get(t["season"], 0) + 1
+    return {"trophies": items, "total": len(items), "by_season": by_season,
+            "last_run": job and job["last_run"], "history_ready": bool(job and job["last_run"]), "next_run_hour": 4}
+
+
+# ── overnight job ─────────────────────────────────────────────────────────────
+class _SlowLane:
+    """At most 2 Sleeper requests at a time and ~100 a minute, so the overnight job never crowds anyone out."""
+    def __init__(self, at_once=2, gap=0.6):
+        self.sem = asyncio.Semaphore(at_once)
+        self.gap = gap
+        self.lock = asyncio.Lock()
+        self.last = 0.0
+
+    async def run(self, coro_fn, *args):
+        async with self.sem:
+            async with self.lock:
+                wait = self.last + self.gap - time.monotonic()
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                self.last = time.monotonic()
+            return await coro_fn(*args)
+
+
+async def _save_final(lg: dict, slow: _SlowLane):
+    lid = lg["league_id"]
+    bk = await slow.run(get_bracket, lid, "winners")
+    rosters = await slow.run(get_rosters, lid)
+    g = _title_game(_bracket_fill(bk))
+    champ = next((r for r in rosters if g and g.get("w") is not None and r.get("roster_id") == g["w"]), None)
+    rec = _record(champ) if champ else {"wins": None, "losses": None, "ties": None, "fpts": None}
+    await DB.execute("""INSERT INTO league_finals (league_id, season, previous_league_id, champion_owners, checked_at, name, avatar, wins, losses, ties, fpts)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                        ON CONFLICT (league_id) DO UPDATE SET season = EXCLUDED.season, previous_league_id = EXCLUDED.previous_league_id,
+                          champion_owners = EXCLUDED.champion_owners, checked_at = EXCLUDED.checked_at, name = EXCLUDED.name,
+                          avatar = EXCLUDED.avatar, wins = EXCLUDED.wins, losses = EXCLUDED.losses, ties = EXCLUDED.ties, fpts = EXCLUDED.fpts""",
+                     lid, str(lg.get("season") or ""), _prev_id(lg), json.dumps(_owners(champ) if champ else []), int(time.time()),
+                     lg.get("name"), lg.get("avatar"), rec["wins"], rec["losses"], rec["ties"], rec["fpts"])
+
+
+async def fill_user(username: str, slow: _SlowLane, current_season: int) -> int:
+    """Save every finished season of every league this Sleeper user was in. Returns how many seasons were added."""
+    user = await slow.run(get_user, username)
+    uid = user.get("user_id")
+    if not uid:
+        return 0
+    added = 0
+    for yr in range(current_season, FIRST_SEASON - 1, -1):
+        leagues = await slow.run(get_leagues, uid, str(yr))
+        done = [lg for lg in leagues if lg.get("status") == "complete"]
+        if not done:
+            continue
+        known = await DB.fetch("SELECT league_id FROM league_finals WHERE league_id = ANY($1::text[]) AND name IS NOT NULL",
+                               [lg["league_id"] for lg in done])
+        have = {r["league_id"] for r in known}
+        for lg in done:
+            if lg["league_id"] in have:
+                continue
+            try:
+                await _save_final(lg, slow)
+                added += 1
+            except Exception as ex:
+                print(f"trophies: {lg.get('league_id')} skipped: {ex}")
+    return added
+
+
+async def run_trophy_job():
+    if DB.pool is None:
+        return
+    slow = _SlowLane()
+    names = [r["sleeper_username"] for r in await DB.fetch("SELECT DISTINCT sleeper_username FROM users WHERE sleeper_username IS NOT NULL")]
+    season = int(datetime.now(_ET).year if datetime.now(_ET).month >= 8 else datetime.now(_ET).year - 1)
+    total, started = 0, time.time()
+    for n in names:
+        try:
+            total += await fill_user(n, slow, season)
+        except Exception as ex:
+            print(f"trophies: {n} failed: {ex}")
+    note = f"{len(names)} accounts, {total} seasons added in {int(time.time() - started)}s"
+    await DB.execute("INSERT INTO jobs (name, last_run, note) VALUES ($1, $2, $3) ON CONFLICT (name) DO UPDATE SET last_run = EXCLUDED.last_run, note = EXCLUDED.note",
+                     JOB, int(time.time()), note)
+    print(f"trophies: {note}")
+
+
+async def trophy_loop():
+    """Runs the job every day at about 4 AM Eastern."""
+    while True:
+        now = datetime.now(_ET)
+        nxt = now.replace(hour=4, minute=0, second=0, microsecond=0)
+        if nxt <= now:
+            nxt += timedelta(days=1)
+        await asyncio.sleep((nxt - now).total_seconds())
+        try:
+            await run_trophy_job()
+        except Exception as ex:
+            print(f"trophies: job failed: {ex}")
+
+
+_manual = {"task": None}
+
+
+@router.post("/admin/trophies/run")
+async def run_now(request: Request):
+    """Admin only: start the overnight job now (still in the slow lane)."""
+    u = getattr(request.state, "user", None)
+    if not u or not u.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admin only.")
+    t = _manual["task"]
+    if t and not t.done():
+        return {"started": False, "detail": "Already running."}
+    _manual["task"] = asyncio.create_task(run_trophy_job())
+    return {"started": True}

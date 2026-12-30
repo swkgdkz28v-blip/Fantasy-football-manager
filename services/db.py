@@ -77,6 +77,7 @@ SCHEMA = [
     "ALTER TABLE league_finals ADD COLUMN IF NOT EXISTS losses INT",
     "ALTER TABLE league_finals ADD COLUMN IF NOT EXISTS ties INT",
     "ALTER TABLE league_finals ADD COLUMN IF NOT EXISTS fpts DOUBLE PRECISION",
+    "ALTER TABLE league_finals ADD COLUMN IF NOT EXISTS team_name TEXT",
     """CREATE TABLE IF NOT EXISTS jobs (
         name TEXT PRIMARY KEY,
         last_run BIGINT,

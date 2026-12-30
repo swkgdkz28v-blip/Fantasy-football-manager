@@ -20,8 +20,8 @@ from pydantic import BaseModel
 
 from routers.analysis import _bracket_fill, _bracket_resolver, _ET
 from services.db import DB
-from services.sleeper_client import (get_bracket, get_leagues, get_matchups, get_rosters, get_schedule, get_user,
-                                     get_user_context)
+from services.sleeper_client import (get_bracket, get_league_users, get_leagues, get_matchups, get_rosters, get_schedule,
+                                     get_user, get_user_context)
 
 router = APIRouter(prefix="/api")
 
@@ -40,6 +40,15 @@ def _prev_id(lg: dict):
 
 def _owners(roster: dict) -> list:
     return [x for x in [roster.get("owner_id"), *(roster.get("co_owners") or [])] if x]
+
+
+def _team_name(users: list, owner_ids: list):
+    """The team's name in that league (Sleeper's team name, or the manager's display name when none is set)."""
+    for oid in owner_ids or []:
+        u = next((x for x in users or [] if x.get("user_id") == oid), None)
+        if u:
+            return ((u.get("metadata") or {}).get("team_name") or u.get("display_name") or "").strip() or None
+    return None
 
 
 def _record(roster: dict) -> dict:
@@ -218,11 +227,12 @@ async def get_trophies(req: TitlesRequest):
             if me_id in json.loads(r["champion_owners"] or "[]"):
                 trophies[r["league_id"]] = {"league_id": r["league_id"], "season": r["season"], "league": r.get("name") or "League",
                                             "avatar": r.get("avatar"), "wins": r.get("wins"), "losses": r.get("losses"),
-                                            "ties": r.get("ties"), "fpts": r.get("fpts"), "current": False}
-    for lg, my, champ, _live in rows:
-        if champ and my:
-            trophies[lg["league_id"]] = {"league_id": lg["league_id"], "season": season, "league": lg.get("name"),
-                                         "avatar": lg.get("avatar"), **_record(my), "current": True}
+                                            "ties": r.get("ties"), "fpts": r.get("fpts"), "team": r.get("team_name"), "current": False}
+    champs = [(lg, my) for lg, my, champ, _live in rows if champ and my]
+    users = await asyncio.gather(*[get_league_users(lg["league_id"]) for lg, _ in champs])
+    for (lg, my), us in zip(champs, users):
+        trophies[lg["league_id"]] = {"league_id": lg["league_id"], "season": season, "league": lg.get("name"),
+                                     "avatar": lg.get("avatar"), **_record(my), "team": _team_name(us, _owners(my)), "current": True}
     job = await DB.fetchrow("SELECT last_run, note FROM jobs WHERE name = $1", JOB) if DB.pool is not None else None
     items = sorted(trophies.values(), key=lambda t: (str(t["season"]), t["league"] or ""), reverse=True)
     by_season = {}
@@ -256,16 +266,19 @@ async def _save_final(lg: dict, slow: _SlowLane):
     lid = lg["league_id"]
     bk = await slow.run(get_bracket, lid, "winners")
     rosters = await slow.run(get_rosters, lid)
+    users = await slow.run(get_league_users, lid)
     g = _title_game(_bracket_fill(bk))
     champ = next((r for r in rosters if g and g.get("w") is not None and r.get("roster_id") == g["w"]), None)
     rec = _record(champ) if champ else {"wins": None, "losses": None, "ties": None, "fpts": None}
-    await DB.execute("""INSERT INTO league_finals (league_id, season, previous_league_id, champion_owners, checked_at, name, avatar, wins, losses, ties, fpts)
-                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    team = _team_name(users, _owners(champ)) if champ else None
+    await DB.execute("""INSERT INTO league_finals (league_id, season, previous_league_id, champion_owners, checked_at, name, avatar, wins, losses, ties, fpts, team_name)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
                         ON CONFLICT (league_id) DO UPDATE SET season = EXCLUDED.season, previous_league_id = EXCLUDED.previous_league_id,
                           champion_owners = EXCLUDED.champion_owners, checked_at = EXCLUDED.checked_at, name = EXCLUDED.name,
-                          avatar = EXCLUDED.avatar, wins = EXCLUDED.wins, losses = EXCLUDED.losses, ties = EXCLUDED.ties, fpts = EXCLUDED.fpts""",
+                          avatar = EXCLUDED.avatar, wins = EXCLUDED.wins, losses = EXCLUDED.losses, ties = EXCLUDED.ties, fpts = EXCLUDED.fpts,
+                          team_name = EXCLUDED.team_name""",
                      lid, str(lg.get("season") or ""), _prev_id(lg), json.dumps(_owners(champ) if champ else []), int(time.time()),
-                     lg.get("name"), lg.get("avatar"), rec["wins"], rec["losses"], rec["ties"], rec["fpts"])
+                     lg.get("name"), lg.get("avatar"), rec["wins"], rec["losses"], rec["ties"], rec["fpts"], team)
 
 
 async def fill_user(username: str, slow: _SlowLane, current_season: int) -> int:
@@ -281,7 +294,8 @@ async def fill_user(username: str, slow: _SlowLane, current_season: int) -> int:
         done = [lg for lg in leagues if lg.get("status") == "complete"]
         if not done:
             continue
-        known = await DB.fetch("SELECT league_id FROM league_finals WHERE league_id = ANY($1::text[]) AND name IS NOT NULL",
+        known = await DB.fetch("""SELECT league_id FROM league_finals WHERE league_id = ANY($1::text[]) AND name IS NOT NULL
+                                  AND (team_name IS NOT NULL OR champion_owners IS NULL OR champion_owners = '[]')""",
                                [lg["league_id"] for lg in done])
         have = {r["league_id"] for r in known}
         for lg in done:

@@ -150,9 +150,6 @@ const PlayerPic = ({ p, size }) => e(Pic, { src: playerImg(p && (p.id || p.playe
 const DoneCheck = ({ size = 14, style }) => e('span', { 'aria-label': 'Game over', title: 'Game over — points are final', style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
     width: size, height: size, borderRadius: '50%', background: 'var(--accent)', flex: 'none', ...style } },
   e('svg', { width: size * 0.64, height: size * 0.64, viewBox: '0 0 12 12', 'aria-hidden': true }, e('path', { d: 'M2.2 6.3 4.9 9 9.8 3.4', fill: 'none', stroke: '#fff', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' })));
-// player photo with the green check in its corner once his game is over
-const PlayerPicDone = ({ p, size, done }) => !done ? e(PlayerPic, { p, size }) : e('span', { style: { position: 'relative', display: 'inline-flex', flex: 'none' } },
-  e(PlayerPic, { p, size }), e(DoneCheck, { size: Math.max(13, Math.round(size * 0.46)), style: { position: 'absolute', right: -3, bottom: -3, boxShadow: '0 0 0 2px #fff' } }));
 // ── CHAMPIONSHIPS: gold crown on leagues you won (this season + past seasons) ─────────────
 // Loaded once per session from /analysis/titles (asks again while past seasons are still being looked up).
 const Titles = {

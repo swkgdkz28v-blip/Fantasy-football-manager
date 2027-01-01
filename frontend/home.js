@@ -274,11 +274,13 @@ function LeagueHub({ row, me, week, data, onBack, onOpenId }) {
   const ptsOf = p => p ? (p.state === 'pre' ? p.proj : p.actual) : null;
   const stOf = p => !p ? '' : p.state === 'final' ? 'Final' : p.state === 'live' ? 'Playing' : `Proj ${fmt1(p.proj)}`;
   const side = (p, right) => p ? e('div', { style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexDirection: right ? 'row-reverse' : 'row', textAlign: right ? 'right' : 'left' } },
-    e(PlayerPicDone, { p, size: rowPic, done: p.state === 'final' }),
+    e(PlayerPic, { p, size: rowPic }),
     e('span', { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' } },
       e('span', { style: { fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, p.name, p.injury_status ? e('span', { style: { fontSize: 10, fontWeight: 800, color: 'var(--accent2)' } }, ` ${p.injury_status}`) : null),
       e('span', { style: { fontSize: 10, fontWeight: p.state === 'pre' ? 400 : 700, color: p.state === 'live' ? 'var(--accent4)' : p.state === 'final' ? 'var(--accent)' : 'var(--text3)' } }, stOf(p))),
-    e('span', { className: 'sb-score', style: { fontSize: wide ? 18 : 16 } }, fmt1(ptsOf(p)))) : e('span', { style: { fontSize: 12, color: 'var(--accent2)', textAlign: right ? 'right' : 'left' } }, 'Empty');
+    // the green check sits on the points once his game is over (on the outside edge, toward the slot label)
+    e('span', { className: 'sb-score', style: { fontSize: wide ? 18 : 16, display: 'inline-flex', alignItems: 'center', gap: 4, flexDirection: right ? 'row-reverse' : 'row' } },
+      fmt1(ptsOf(p)), p.state === 'final' && e(DoneCheck, { size: wide ? 15 : 13 }))) : e('span', { style: { fontSize: 12, color: 'var(--accent2)', textAlign: right ? 'right' : 'left' } }, 'Empty');
 
   const bigFs = wide ? 36 : 30, picSz = wide ? 40 : 34, rowPic = wide ? 30 : 26;
   const matchup = e('div', { className: 'card', style: { padding: 0, overflow: 'hidden', margin: wide ? 0 : '0 0 12px' } },

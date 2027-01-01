@@ -199,76 +199,6 @@ function OverviewView({ data }) {
   );
 }
 
-// ── TIER RECORDS VIEW ─────────────────────────────────────────────────────────
-function TierRecordsView({ data }) {
-  if (!data?.results?.length) return e(Alert, { type: 'info' }, e('p', null, 'No league data found.'));
-  const S = data.summary || {};
-  const [open, setOpen] = useState(() => new Set(data.results.filter(r => r.flagged).map(r => r.league)));
-  const toggle = (k) => setOpen(prev => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });
-  const rec = r => `${r.wins}-${r.losses}${r.ties ? '-' + r.ties : ''}`;
-  const pct = v => v == null ? '—' : `.${String(Math.round(v * 1000)).padStart(3, '0')}`;
-
-  return e('div', null,
-    e('div', { className: 'stat-row' },
-      e(StatTile, { value: S.flagged, label: 'Flagged', color: S.flagged ? 'var(--accent2)' : 'var(--text3)' }),
-      e(StatTile, { value: S.fire_sale, label: 'Fire Sale', color: S.fire_sale ? 'var(--accent2)' : 'var(--text3)' }),
-      e(StatTile, { value: S.on_track, label: 'On Track', color: 'var(--accent)' }),
-      e(StatTile, { value: S.overachieving, label: 'Overachieving', color: 'var(--accent4)' })
-    ),
-    (S.by_tier || []).map(t => {
-      const rows = data.results.filter(r => r.tier === t.tier);
-      return e('div', { key: t.tier, style: { marginBottom: 18 } },
-        e('div', { style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', padding: '8px 4px', borderBottom: `2px solid ${t.color}`, marginBottom: 8 } },
-          e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.3rem', letterSpacing: 2, color: t.color } }, `${t.icon} ${t.tier}`),
-          e('div', { style: { display: 'flex', gap: 10, alignItems: 'baseline' } },
-            e('span', { style: { fontFamily: 'Bebas Neue', fontSize: '1.3rem', color: 'var(--text)' } }, `${t.wins}-${t.losses}${t.ties ? '-' + t.ties : ''}`),
-            e('span', { style: { fontSize: 11, color: t.win_pct != null && t.win_pct < 0.5 ? 'var(--accent2)' : 'var(--text3)' } }, pct(t.win_pct)),
-            e('span', { style: { fontSize: 11, color: 'var(--text3)' } }, `${t.leagues} league${t.leagues !== 1 ? 's' : ''}`),
-            t.flagged > 0 && e(Tag, { color: 'red' }, `🚩 ${t.flagged}`)
-          )
-        ),
-        rows.map(r => {
-          const isOpen = open.has(r.league);
-          const wpColor = r.games_played === 0 ? 'var(--text3)' : r.win_pct >= 0.5 ? 'var(--accent)' : 'var(--accent2)';
-          const luckColor = r.luck == null ? 'var(--text3)' : r.luck <= -1 ? 'var(--accent3)' : r.luck >= 1 ? 'var(--accent4)' : 'var(--text3)';
-          const luckLabel = r.luck == null ? '' : r.luck <= -1 ? 'unlucky' : r.luck >= 1 ? 'lucky' : 'fair';
-          return e('div', { key: r.league, style: { background: 'var(--surface)', border: '1px solid var(--border)', borderLeft: `3px solid ${r.status_color}`, borderRadius: 10, marginBottom: 6, overflow: 'hidden' } },
-            e('button', { onClick: () => toggle(r.league), style: { width: '100%', background: 'transparent', border: 'none', textAlign: 'left', cursor: 'pointer', padding: '10px 12px', display: 'flex', alignItems: 'center', gap: 10 } },
-              e('div', { style: { flex: 1, minWidth: 0 } },
-                e('div', { style: { fontSize: 13, fontWeight: 700, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, e(TitleMark, { r, lead: true }), r.league),
-                r.team && e('div', { style: { fontSize: 11, color: 'var(--text2)', marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.team),
-                e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 2 } },
-                  `#${r.rank}/${r.total_teams} · ${r.in_playoffs ? 'in playoff spot' : r.games_back > 0 ? `${r.games_back} back` : 'on the line'} · ${r.games_left} left`)
-              ),
-              e('div', { style: { textAlign: 'right', minWidth: 62 } },
-                e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.2rem', color: wpColor, lineHeight: 1 } }, rec(r)),
-                e('div', { style: { fontSize: 10, color: wpColor } }, pct(r.games_played ? r.win_pct : null))
-              ),
-              r.exp_wins != null && e('div', { style: { textAlign: 'right', minWidth: 56 } },
-                e('div', { style: { fontSize: 11, fontWeight: 700, color: luckColor } }, `${r.luck > 0 ? '+' : ''}${r.luck}`),
-                e('div', { style: { fontSize: 9, color: 'var(--text3)' } }, `${luckLabel} · exp ${r.exp_wins}`)
-              ),
-              e('span', { style: { fontSize: 10, fontWeight: 800, color: r.status_color, border: `1px solid ${r.status_color}`, borderRadius: 20, padding: '3px 8px', whiteSpace: 'nowrap' } }, `${r.flagged ? '🚩 ' : ''}${r.status}`),
-              e('span', { style: { fontSize: 10, color: 'var(--text3)' } }, isOpen ? '▲' : '▼')
-            ),
-            isOpen && e('div', { style: { padding: '0 12px 12px', borderTop: '1px solid var(--border)' } },
-              e('div', { style: { fontSize: 12, color: 'var(--text2)', lineHeight: 1.5, padding: '10px 0 8px' } }, r.headline),
-              r.actions?.map((a, i) => e('div', { key: i, style: { display: 'flex', gap: 8, padding: '6px 10px', background: 'var(--bg)', border: '1px solid var(--border)', borderLeft: `2px solid ${r.status_color}`, borderRadius: 6, marginBottom: 4, fontSize: 12, color: 'var(--text2)' } },
-                e('span', { style: { fontFamily: 'Bebas Neue', color: r.status_color, flexShrink: 0 } }, i + 1), a
-              )),
-              e('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 } },
-                e(Tag, { color: 'gray' }, `PF ${r.fpts?.toFixed(0)} · PA ${r.fpa?.toFixed(0)}`),
-                e(Tag, { color: 'gray' }, `roster score ${r.roster_composite}/5`),
-                r.blended_tier !== r.tier && e(Tag, { color: 'orange' }, `record-adjusted: ${r.blended_tier}`),
-                e(Tag, { color: 'gray' }, `avg age ${r.avg_age}`)
-              )
-            )
-          );
-        })
-      );
-    })
-  );
-}
 
 // ── TEAM DEEP DIVE VIEW ───────────────────────────────────────────────────────
 function DeepDiveView({ data }) {
@@ -451,62 +381,6 @@ function DeepDiveView({ data }) {
   );
 }
 
-// ── TRADE FINDER VIEW ─────────────────────────────────────────────────────────
-function TradeFinderView({ data }) {
-  if (!data) return null;
-  if (data.ambiguous) return e(Card, { borderColor: 'var(--accent3)' },
-    e('div', { style: { fontSize: 12, marginBottom: 8 } }, `Several players match "${data.query}" — enter the full name:`),
-    data.matches.map(m => e('div', { key: m.id, className: 'player-row' }, e(PosBadge, { pos: m.position }), e('span', { className: 'player-name' }, m.name), e('span', { className: 'player-team' }, m.team))));
-  const p = data.player, sm = data.summary || {};
-  const GRADE = { A: 'var(--accent)', B: 'var(--accent4)', C: 'var(--accent3)', D: 'var(--accent2)' };
-  const asset = a => e('div', { key: a.id, style: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderBottom: '1px solid var(--border)' } },
-    a.type === 'pick' ? e('span', { className: 'pos', style: { background: 'rgba(255,179,71,0.15)', color: 'var(--accent3)' } }, 'PICK') : e(PosBadge, { pos: a.position }),
-    e('div', { style: { flex: 1, minWidth: 0 } },
-      e('div', { style: { fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, a.name),
-      a.type === 'player' && e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `${a.team}${a.age ? ` · age ${a.age}` : ''} · ${a.ppg} ppg`)),
-    e('span', { style: { fontSize: 12, fontWeight: 700, color: 'var(--text2)' } }, a.value));
-  const offer = (o, i) => e('div', { key: i, style: { padding: '10px 12px', background: 'var(--surface2, var(--surface))', border: `1px solid ${GRADE[o.grade]}`, borderRadius: 10, marginBottom: 8 } },
-    e('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 } },
-      e('span', { style: { fontSize: 11, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--text3)' } }, `Offer ${i + 1} · ${o.has_pick ? 'with pick' : 'players'} · ${o.n}-for-1`),
-      e('span', { style: { fontSize: 14, fontWeight: 800, color: GRADE[o.grade] } }, `Grade ${o.grade}`)),
-    o.assets.map(asset),
-    e('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: 11, marginTop: 6, color: 'var(--text2)' } },
-      e('span', null, o.why), e('span', { style: { fontWeight: 700 } }, `${o.send_value} (${o.ratio}×)`)));
-  return e('div', null,
-    e(Card, null,
-      e('div', { style: { display: 'flex', alignItems: 'center', gap: 10 } },
-        e(PosBadge, { pos: p.position }),
-        e('div', { style: { flex: 1 } },
-          e('div', { style: { fontSize: 18, fontWeight: 800 } }, `Acquire ${p.name}`),
-          e('div', { style: { fontSize: 11, color: 'var(--text2)' } }, `${p.team}${p.age ? ` · age ${p.age}` : ''}`)),
-        p.injury_status && e(Tag, { color: 'red' }, p.injury_status.toUpperCase()))),
-    e('div', { className: 'stat-row' },
-      e(StatTile, { value: sm.offers_built ?? 0, label: 'Leagues w/ Offers', color: 'var(--accent)' }),
-      e(StatTile, { value: sm.a_grade ?? 0, label: 'A-Grade', color: 'var(--accent)' }),
-      e(StatTile, { value: sm.no_offer ?? 0, label: 'No Realistic Offer', color: 'var(--accent2)' }),
-      e(StatTile, { value: `${sm.free_agent ?? 0} / ${sm.already_mine ?? 0}`, label: 'FA / Already Yours', color: 'var(--text3)' })
-    ),
-    e('div', { style: { fontSize: 11, color: 'var(--text3)', marginBottom: 12 } }, 'Most feasible league first. Values are league-specific dynasty values (production × age curve); a pick’s value is set by that league’s player pool.'),
-    data.results.map(r => e(Card, { key: r.league, borderColor: GRADE[r.offers[0].grade] },
-      e('div', { className: 'card-header' },
-        e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), e('div', { className: 'card-subtitle' }, `${r.team} → ${r.owner}`)),
-        e('div', { style: { textAlign: 'right' } },
-          e('div', { style: { fontSize: 12, fontWeight: 700, color: r.owner_tier_color } }, `${r.owner_tier} · ${r.owner_record}`),
-          e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `his value ${r.target_value}${r.target_is_their_top3 ? ' · their top-3' : ''}`))),
-      e('div', { style: { fontSize: 11, color: 'var(--text2)', marginBottom: 8 } },
-        `They are ${r.their_need_at_pos > 0 ? `short ${r.their_need_at_pos} at` : r.their_need_at_pos < 0 ? `${-r.their_need_at_pos} deep at` : 'even at'} ${p.position}${r.superflex ? ' · superflex' : ''} · ask ${r.ask_range[0]}–${r.ask_range[1]} (${Math.round(r.premium * 100)}% premium)`),
-      r.offers.map(offer),
-      e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `Protected (never offered): ${r.protected.join(', ')}`)
-    )),
-    data.no_offer?.length > 0 && e(Card, { borderColor: 'var(--accent2)' },
-      e('div', { style: { fontSize: 11, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--accent2)', marginBottom: 6 } }, `No realistic offer (${data.no_offer.length})`),
-      data.no_offer.map(r => e('div', { key: r.league, style: { fontSize: 11, padding: '4px 0', borderBottom: '1px solid var(--border)' } }, e('b', null, r.league), e('span', { style: { color: 'var(--text3)' } }, ` · ${r.owner} · ${r.reason}`)))),
-    (data.free_agent?.length > 0 || data.mine?.length > 0) && e('div', { style: { fontSize: 11, color: 'var(--text3)', marginTop: 8, lineHeight: 1.6 } },
-      data.free_agent?.length > 0 && e('div', null, `🆓 Free agent — just add him: ${data.free_agent.map(r => r.league).join(' · ')}`),
-      data.mine?.length > 0 && e('div', null, `✅ Already yours: ${data.mine.map(r => r.league).join(' · ')}`)),
-    data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note)
-  );
-}
 
 // ── PLAYOFF PICTURE VIEW ──────────────────────────────────────────────────────
 // ── WEATHER IMPACT (season review by position; finished weeks saved on this device) ──────────
@@ -1020,8 +894,6 @@ FF.tab({ id: 'dynasty', label: 'Dynasty', icon: '🏆', groups: [
       endpoint: '/analysis/playoff-picture', view: PlayoffPictureView, badge: d => d.summary && { n: `${d.summary.in}/${d.summary.leagues}`, color: 'green' } },
     { id: 'power-rankings', title: 'Power Rankings', sub: 'All your teams, best to worst', icon: '🏆', tint: 'orange',
       endpoint: '/analysis/power-rankings', view: PowerRankingsView },
-    { id: 'tier-records', title: 'Tier Records', sub: 'Roster tier vs record, with verdicts', icon: '🏁', tint: 'red',
-      endpoint: '/analysis/tier-records', view: TierRecordsView, badge: d => d.summary && cnt(d.summary.flagged, 'red') },
     { id: 'overview', title: 'Overview', sub: 'Contender status and strategy', icon: '📊', tint: 'blue',
       endpoint: '/analysis/overview', view: OverviewView },
     { id: 'deep-dive', title: 'Team Deep Dive', sub: 'Everything about one league', icon: '🔬', tint: 'purple',
@@ -1034,10 +906,6 @@ FF.tab({ id: 'dynasty', label: 'Dynasty', icon: '🏆', groups: [
       endpoint: '/analysis/team-tags', view: TeamTagsView, onlyFor: u => u === 'mattsb' },
     { id: 'weather-impact', title: 'Weather Impact', sub: 'How weather really hit your starters, by position', icon: '🌧️', tint: 'blue',
       endpoint: '/analysis/weather-impact', view: WeatherImpactView, body: wxiBody },
-  ]},
-  { label: 'Trades', features: [
-    { id: 'trade-finder', title: 'Trade Finder', sub: 'Two offers for a player, every league', icon: '🤝', tint: 'blue',
-      endpoint: '/analysis/trade-finder', view: TradeFinderView, needs: 'player' },
   ]},
   { label: 'Account', features: [
     { id: 'refresh-leagues', title: 'Refresh My Leagues', sub: 'Pick up leagues you just joined or left', icon: '🔄', tint: 'blue',

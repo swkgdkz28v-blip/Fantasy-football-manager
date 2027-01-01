@@ -275,61 +275,7 @@ function BenchVsFaView({ data }) {
   );
 }
 
-// ── WAIVER WATCH VIEW ─────────────────────────────────────────────────────────
-function WaiverWatchView({ data }) {
-  if (!data) return null;
-  const sm = data.summary || {};
-  const TREND = { rising: ['📈 Rising', 'var(--accent)'], fading: ['📉 Fading', 'var(--accent2)'], steady: ['➡ Steady', 'var(--text3)'] };
-  const candRow = (c, i, showLeague) => e('div', { key: c.id + i, style: { padding: '8px 10px', background: 'var(--surface2, var(--surface))', border: '1px solid var(--border)', borderRadius: 8, marginBottom: 6 } },
-    e('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-      e(PosBadge, { pos: c.position }),
-      e('div', { style: { flex: 1, minWidth: 0 } },
-        e('div', { style: { fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, c.name,
-          c.under_radar && e('span', { style: { marginLeft: 6, fontSize: 9, color: 'var(--accent4)', fontWeight: 700 } }, 'UNDER RADAR')),
-        e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `${c.team}${showLeague ? ` · ${c.league}` : ''} · proj ${c.proj} · avg ${c.avg}${c.std != null ? ` ±${c.std}` : ''} · last 2: ${c.recent} · ${c.gp} GP`)
-      ),
-      e('div', { style: { textAlign: 'right' } },
-        e('div', { style: { fontSize: 14, fontWeight: 800, color: 'var(--accent)' } }, `+${c.gain}`),
-        e('div', { style: { fontSize: 9, color: TREND[c.trend]?.[1] || 'var(--text3)' } }, TREND[c.trend]?.[0] || c.trend)
-      )
-    ),
-    e('div', { style: { fontSize: 10, color: 'var(--text2)', marginTop: 4 } },
-      `Replaces ${c.replaces?.name || 'empty slot'} at ${c.replaces?.slot} (floor ${c.replaces?.floor})`,
-      c.drop_candidate ? ` · Drop ${c.drop_candidate.name} (${c.drop_candidate.position}, avg ${c.drop_candidate.avg}, ${c.drop_candidate.gp} GP)` : '',
-      c.trending_adds > 0 ? ` · 🔥 ${c.trending_adds} adds/24h` : ''
-    )
-  );
-  return e('div', null,
-    e('div', { className: 'stat-row' },
-      e(StatTile, { value: sm.leagues ?? 0, label: 'Leagues', color: 'var(--text2)' }),
-      e(StatTile, { value: sm.leagues_with_pickups ?? 0, label: 'With Pickups', color: 'var(--accent3)' }),
-      e(StatTile, { value: sm.total_candidates ?? 0, label: 'Candidates', color: 'var(--accent)' }),
-      e(StatTile, { value: sm.under_radar ?? 0, label: 'Under Radar', color: 'var(--accent4)' })
-    ),
-    sm.top?.length > 0 && e(Card, { borderColor: 'var(--accent)' },
-      e('div', { style: { fontSize: 11, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--accent)', marginBottom: 8 } }, '🏆 Best Pickups Across All Leagues'),
-      sm.top.map((c, i) => candRow(c, i, true))
-    ),
-    data.results?.filter(r => r.candidates?.length).map(r => e(Card, { key: r.league, borderColor: 'var(--accent3)' },
-      e('div', { className: 'card-header' },
-        e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
-        e('div', { style: { textAlign: 'right' } },
-          e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.4rem', color: 'var(--accent)' } }, `+${r.best_gain}`),
-          e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `${r.total_candidates} candidate${r.total_candidates === 1 ? '' : 's'}`)
-        )
-      ),
-      r.candidates.map((c, i) => candRow(c, i, false))
-    )),
-    (() => { const none = data.results?.filter(r => !r.candidates?.length) || []; return none.length > 0 && e(Card, { borderColor: 'var(--accent)' },
-      e('div', { style: { fontSize: 11, color: 'var(--accent)', fontWeight: 700, marginBottom: 6 } }, `✅ Nothing worth grabbing (${none.length})`),
-      none.map(r => e('div', { key: r.league, style: { fontSize: 12, padding: '4px 0', borderBottom: '1px solid var(--border)' } }, r.league, r.team ? e('span', { style: { color: 'var(--text3)', fontSize: 10 } }, ` · ${r.team}`) : null))
-    ); })(),
-    data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note)
-  );
-}
-
 // ── RESULTS VIEWS ─────────────────────────────────────────────────────────────
-
 function AlertsView({ data, type }) {
   const D = useDone(`alert-${type}`, data?.week, r => (r.injured || r.questionable || r.on_bye || r.zero_starters || []).map(p => p.id));
   if (!data || !data.results?.length) return e(Alert, { type: 'success', title: '✅ All Clear' }, e('p', null, 'No issues found across your leagues.'));
@@ -539,14 +485,10 @@ FF.tab({ id: 'lineups', label: 'Lineups', icon: '⚡', groups: [
       endpoint: '/analysis/starter-upgrades', view: StarterUpgradesView },
     { id: 'bench-vs-fa', title: 'Bench vs FA', sub: 'Free agents better than your bench', icon: '🔄', tint: 'purple',
       endpoint: '/analysis/bench-vs-fa', view: BenchVsFaView },
-    { id: 'waiver-watch', title: 'Waiver Watch', sub: 'Free agents beating your starters', icon: '👀', tint: 'purple',
-      endpoint: '/analysis/waiver-watch', view: WaiverWatchView, badge: d => d.summary && cnt(d.summary.leagues_with_pickups, 'green') },
   ]},
   { label: 'Problems to fix', features: [
     { id: 'injured', title: 'OUT / IR / Doubtful', sub: 'Starters who won’t (or likely won’t) play', icon: '🚨', tint: 'red',
       endpoint: '/alerts/injured-starters', view: AlertsView, viewProps: { type: 'injured' }, badge: d => cnt((d.results || []).length, 'red') },
-    { id: 'questionable', title: 'Questionable', sub: 'Questionable starters (game-time decisions)', icon: '⚠️', tint: 'orange',
-      endpoint: '/alerts/questionable-starters', view: AlertsView, viewProps: { type: 'questionable' }, badge: d => cnt((d.results || []).length, 'orange') },
     { id: 'weather', title: 'Weather Watch', sub: 'Bad-weather games and your starters in them', icon: '🌧️', tint: 'blue',
       endpoint: '/analysis/weather-watch', view: WeatherWatchView, body: () => ({ penalties: WxPen.get() }), badge: d => d.summary && cnt(d.summary.leagues_to_update, 'orange') },
     { id: 'sf-qb', title: 'Non-QB in Superflex', sub: 'RB/WR/TE starting in a Superflex slot', icon: '🏈', tint: 'orange',

@@ -64,124 +64,6 @@ function WeeklyDigestView({ data }) {
   );
 }
 
-function ThereIsAChanceView({ data }) {
-  if (!data) return null;
-  const sm = data.summary || {};
-  const COLOR = { WON: 'var(--accent)', 'LOCKED IN': 'var(--accent)', WINNING: 'var(--accent)', 'COIN FLIP': 'var(--accent3)', "THERE'S A CHANCE": 'var(--accent3)', 'LONG SHOT': '#d9661f', ELIMINATED: 'var(--accent2)', LOST: 'var(--accent2)', TIED: 'var(--text2)' };
-  const chip = (p, color) => e('div', { key: p.id, style: { display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 8px', background: 'var(--bg)', border: `1px solid ${color}`, borderRadius: 6 } },
-    e(PosBadge, { pos: p.position }), e('span', { style: { fontSize: 11 } }, p.name),
-    p.state === 'live'
-      ? e('span', { style: { fontSize: 10, color: 'var(--text3)' } }, `${p.actual} + ${p.remaining_proj}${p.progress != null ? ` (${p.progress}% done)` : ''}`)
-      : e('span', { style: { fontSize: 11, fontWeight: 700, color } }, p.proj_pts));
-  const group = (title, pre, live, color) => (pre.length + live.length > 0) && e('div', { style: { marginBottom: 8 } },
-    e('div', { style: { fontSize: 10, textTransform: 'uppercase', letterSpacing: 1, color, marginBottom: 5 } }, `${title} · ${live.length ? `${live.length} in progress, ` : ''}${pre.length} to play`),
-    e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4 } }, live.map(p => chip(p, 'var(--accent4)')), pre.map(p => chip(p, color))));
-  const oneLiner = (r) => e('div', { key: r.league, style: { display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11, padding: '4px 0', borderBottom: '1px solid var(--border)' } },
-    e('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 } }, r.league, e('span', { style: { color: 'var(--text3)', fontSize: 10 } }, ` · vs ${r.opp_name}`)),
-    e('span', { style: { whiteSpace: 'nowrap', color: 'var(--text3)' } }, `${r.my_live.toFixed(1)}–${r.opp_live.toFixed(1)} · `, e('span', { style: { color: COLOR[r.status] || 'var(--text2)', fontWeight: 700 } }, r.status === 'WON' || r.status === 'LOST' || r.status === 'TIED' ? r.status : `${r.win_prob}%`)));
-
-  return e('div', null,
-    e('div', { className: 'stat-row' },
-      e(StatTile, { value: sm.in_play ?? 0, label: 'In Play', color: 'var(--accent3)' }),
-      e(StatTile, { value: `${sm.favored ?? 0}/${sm.underdog ?? 0}`, label: 'Favored / Dog', color: 'var(--text2)' }),
-      e(StatTile, { value: `${sm.won ?? 0}-${sm.lost ?? 0}`, label: 'Final', color: 'var(--accent)' }),
-      e(StatTile, { value: sm.expected_wins ?? 0, label: 'Exp. Wins', color: 'var(--accent4)' })
-    ),
-    data.have_schedule === false && e(Alert, { type: 'warning' }, e('p', null, 'Live game status unavailable — players whose team has kicked off are treated as in progress at 50%.')),
-    e('div', { style: { fontSize: 11, color: 'var(--text3)', marginBottom: 12 } }, 'Closest games first. Leagues with under 3% to win and finished matchups are collapsed at the bottom.'),
-    (data.results || []).map(r => {
-      const sc = COLOR[r.status] || 'var(--text2)';
-      const pct = Math.max(0, Math.min(100, r.win_prob));
-      return e(Card, { key: r.league, borderColor: sc },
-        e('div', { className: 'card-header' },
-          e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), e('div', { className: 'card-subtitle' }, `${r.team ? r.team + ' · ' : ''}vs ${r.opp_name}`)),
-          e('div', { style: { textAlign: 'right' } },
-            e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.6rem', color: sc } }, `${r.win_prob}%`),
-            e('div', { style: { fontSize: 10, color: sc, fontWeight: 700 } }, r.status))
-        ),
-        e('div', { className: 'bar-track', style: { marginBottom: 10, height: 6 } }, e('div', { className: 'bar-fill', style: { width: `${pct}%`, background: sc } })),
-        e('div', { className: 'grid-2', style: { marginBottom: 10 } },
-          e('div', { style: { padding: '8px 12px', background: 'var(--surface2)', borderRadius: 8, textAlign: 'center' } },
-            e('div', { style: { fontSize: 10, color: 'var(--text3)', marginBottom: 2 } }, `YOU · ${r.my_left} left`),
-            e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.8rem', color: 'var(--accent)' } }, r.my_live?.toFixed(2)),
-            e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, r.my_left > 0 ? `+${r.my_remaining_proj} → ${r.my_exp} exp ±${r.my_sd}` : 'final')),
-          e('div', { style: { padding: '8px 12px', background: 'var(--surface2)', borderRadius: 8, textAlign: 'center' } },
-            e('div', { style: { fontSize: 10, color: 'var(--text3)', marginBottom: 2 } }, `THEM · ${r.opp_left} left`),
-            e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.8rem', color: 'var(--accent2)' } }, r.opp_live?.toFixed(2)),
-            e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, r.opp_left > 0 ? `+${r.opp_remaining_proj} → ${r.opp_exp} exp ±${r.opp_sd}` : 'final'))
-        ),
-        r.need_per_player != null && e('div', { style: { fontSize: 11, color: 'var(--text2)', marginBottom: 8 } },
-          `Need ~${r.need_per_player} pts from each of your ${r.my_left} remaining to pull even with their expected ${r.opp_exp}.`),
-        group('Your remaining', r.my_remaining || [], r.my_in_progress || [], 'rgba(0,229,160,0.5)'),
-        group('Their remaining', r.opp_remaining || [], r.opp_in_progress || [], 'rgba(255,92,92,0.4)')
-      );
-    }),
-    data.skipped?.length > 0 && e(Card, { borderColor: 'var(--accent2)' },
-      e('div', { style: { fontSize: 11, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--accent2)', marginBottom: 6 } }, `🙈 You can ignore (${data.skipped.length}) — under 3% to win`),
-      data.skipped.map(oneLiner)),
-    data.finished?.length > 0 && e(Card, { borderColor: 'var(--text3)' },
-      e('div', { style: { fontSize: 11, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--text3)', marginBottom: 6 } }, `🏁 Final (${data.finished.length}) — ${sm.won ?? 0} won, ${sm.lost ?? 0} lost`),
-      data.finished.map(oneLiner)),
-    !data.results?.length && !data.skipped?.length && !data.finished?.length && e(Alert, { type: 'info' }, e('p', null, 'No live matchup data found.')),
-    data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note)
-  );
-}
-
-// ── HAIL MARY VIEW ────────────────────────────────────────────────────────────
-function HailMaryView({ data }) {
-  if (!data) return null;
-  const sm = data.summary || {};
-  const SIT = { 'HAIL MARY': 'var(--accent2)', 'IN REACH': 'var(--accent3)', 'HOLD ON': 'var(--accent)', 'SWEAT IT OUT': 'var(--accent4)', 'YOUR MOVE': 'var(--accent3)' };
-  const prow = (p, color, needLabel) => e('div', { key: p.id, style: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderBottom: '1px solid var(--border)' } },
-    e(PosBadge, { pos: p.position }),
-    e('div', { style: { flex: 1, minWidth: 0 } },
-      e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.name),
-      e('div', { style: { fontSize: 11, color: 'var(--text3)' } }, p.state === 'live' ? `${p.team} · 🔴 ${p.actual} so far${p.progress != null ? ` · ${p.progress}% done` : ''}` : `${p.team} · yet to play`)),
-    e('div', { style: { textAlign: 'right', minWidth: 64 } },
-      e('div', { style: { fontSize: 15, fontWeight: 800, color } }, p.needs != null ? p.needs : '—'),
-      e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `${needLabel} · proj ${p.rem_proj}`)));
-  return e('div', null,
-    e('div', { style: { fontFamily: 'Bebas Neue', letterSpacing: 2, color: 'var(--text2)', marginBottom: 8 } }, `WEEK ${data.week} · HAIL MARY`),
-    e('div', { className: 'stat-row' },
-      e(StatTile, { value: sm.in_doubt ?? 0, label: 'Still In Doubt', color: 'var(--accent3)' }),
-      e(StatTile, { value: `${sm.favored ?? 0}/${sm.underdog ?? 0}`, label: 'Favored / Dog', color: 'var(--text2)' }),
-      e(StatTile, { value: sm.swing_wins ?? 0, label: 'Exp. Wins Here', color: 'var(--accent4)' }),
-      e(StatTile, { value: `${sm.ignored_locked ?? 0} / ${sm.ignored_lost ?? 0}`, label: 'Ignored: Safe / Gone', color: 'var(--text3)' })
-    ),
-    data.have_schedule === false && e(Alert, { type: 'warning' }, e('p', null, 'Live game status unavailable — in-progress players estimated at 50%.')),
-    !data.results?.length && e(Alert, { type: 'success', title: 'Nothing in doubt' }, e('p', null, 'Every matchup is either safely won, out of reach, or finished.')),
-    (data.results || []).map(r => {
-      const c = SIT[r.situation] || 'var(--text2)';
-      return e(Card, { key: r.league, borderColor: c },
-        e('div', { className: 'card-header' },
-          e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), e('div', { className: 'card-subtitle' }, `${r.team} vs ${r.opp_name}`)),
-          e('div', { style: { textAlign: 'right' } },
-            e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.6rem', color: c, lineHeight: 1 } }, `${r.win_prob}%`),
-            e('div', { style: { fontSize: 11, fontWeight: 800, color: c } }, r.situation))),
-        e('div', { style: { fontSize: 13, color: 'var(--text)', marginBottom: 10, lineHeight: 1.4 } }, r.headline),
-        e('div', { className: 'grid-2', style: { marginBottom: 10 } },
-          e('div', { style: { padding: '8px 10px', background: 'var(--surface2)', borderRadius: 8, textAlign: 'center' } },
-            e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `YOU · ${r.my_left} left`),
-            e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.6rem', color: 'var(--accent)' } }, r.my_live.toFixed(1)),
-            e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `exp ${r.my_exp}`)),
-          e('div', { style: { padding: '8px 10px', background: 'var(--surface2)', borderRadius: 8, textAlign: 'center' } },
-            e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `THEM · ${r.opp_left} left`),
-            e('div', { style: { fontFamily: 'Bebas Neue', fontSize: '1.6rem', color: 'var(--accent2)' } }, r.opp_live.toFixed(1)),
-            e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `exp ${r.opp_exp}`))),
-        r.my_players.length > 0 && e('div', { style: { marginBottom: 10 } },
-          e('div', { style: { fontSize: 11, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--accent)', marginBottom: 4 } },
-            `Your remaining · need ${r.my_need}${r.pace_pct != null ? ` (${r.pace_pct}% of proj)` : ''}`),
-          r.my_players.map(p => prow(p, r.pace_pct > 115 ? 'var(--accent2)' : 'var(--accent)', 'needs'))),
-        r.their_players.length > 0 && e('div', null,
-          e('div', { style: { fontSize: 11, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--accent2)', marginBottom: 4 } },
-            r.hold_under != null ? `Their remaining · must stay under ${r.hold_under}` : `Their remaining · need ${r.their_need} to pass you`),
-          r.their_players.map(p => prow(p, 'var(--accent2)', r.hold_under != null ? 'their share' : 'their need')))
-      );
-    }),
-    data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note)
-  );
-}
-
 // ── ROOTING GUIDE VIEW ────────────────────────────────────────────────────────
 function RootingGuideView({ data }) {
   if (!data) return null;
@@ -446,78 +328,6 @@ function WeekReviewView({ data }) {
 }
 
 // ── TODAY TAB LIST ───────────────────────────────────────────────────────
-// ── PER-PLAYER BREAKDOWN (Week Record + Closest Games) ───────────────────────
-const PB_STATE = { final: ['✅', 'var(--text2)'], live: ['🔴', 'var(--accent4)'], pre: ['⏳', 'var(--text3)'] };
-const playerSide = (title, players, total) => e('div', { style: { flex: 1, minWidth: 0 } },
-  e('div', { style: { fontSize: 10, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--text3)', marginBottom: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${title} · ${total.toFixed(1)}`),
-  (players || []).map((p, i) => {
-    const [icon, c] = PB_STATE[p.state] || PB_STATE.pre;
-    return e('div', { key: i, style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, padding: '4px 0', borderBottom: '1px solid var(--border)' } },
-      e('span', { style: { width: 16 } }, icon),
-      e('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.name),
-      e('span', { style: { color: c, whiteSpace: 'nowrap', textAlign: 'right' } },
-        p.state === 'final' ? `${p.actual.toFixed(1)}` : p.state === 'live' ? `${p.actual.toFixed(1)} → ${p.used}` : `${p.proj}`));
-  }));
-
-// ── CLOSEST GAMES VIEW ────────────────────────────────────────────────────────
-function ClosestGamesView({ data }) {
-  const [filter, setFilter] = useState('all');
-  const [open, setOpen] = useState(null);
-  if (!data?.games?.length) return e(Alert, { type: 'info' }, e('p', null, 'No matchups found for this week.'));
-  const sm = data.summary || {};
-  // everything here is by FINAL margin: actual final score, or the projected final while a game is live / not started
-  const BANDS = [[5, 'Nail-biters · under 5'], [10, 'Close · 5–10'], [20, 'Comfortable · 10–20'], [40, 'Clear · 20–40'], [Infinity, 'Blowouts · 40+']];
-  const F = { all: () => true, w: g => g.fdiff > 0, l: g => g.fdiff < 0, live: g => g.status === 'live' };
-  const games = data.games.filter(F[filter]);
-  const col = g => g.fdiff > 0 ? 'var(--accent)' : g.fdiff < 0 ? 'var(--accent2)' : 'var(--text2)';
-  const TAG = { final: ['FINAL', 'var(--text3)'], live: ['LIVE · PROJ', 'var(--accent4)'], proj: ['PROJ', 'var(--text3)'] };
-  const word = g => g.status === 'final' ? (g.fdiff > 0 ? 'W' : g.fdiff < 0 ? 'L' : 'T') : (g.fdiff > 0 ? 'Proj W' : g.fdiff < 0 ? 'Proj L' : 'Proj tie');
-  const left = x => x.live + x.pre ? `${x.live ? `${x.live} playing` : ''}${x.live && x.pre ? ' · ' : ''}${x.pre ? `${x.pre} to play` : ''}` : 'done';
-  const pill = (on, label, onClick) => e('button', { onClick, style: { flex: 1, padding: '7px 4px', fontSize: 12, fontWeight: 700, borderRadius: 8, border: `1px solid ${on ? 'var(--accent)' : 'var(--border)'}`, background: on ? 'var(--surface2)' : 'transparent', color: on ? 'var(--text)' : 'var(--text3)' } }, label);
-  const row = (g, rank) => { const [tag, tagc] = TAG[g.status] || TAG.proj;
-    return e('div', { key: g.league_id, onClick: () => setOpen(open === g.league_id ? null : g.league_id), style: { background: 'var(--surface)', border: '1px solid var(--border)', borderLeft: `4px solid ${col(g)}`, borderRadius: 10, padding: '9px 12px', marginBottom: 6, cursor: 'pointer' } },
-      e('div', { style: { display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'baseline' } },
-        e('div', { style: { fontSize: 13, fontWeight: 700, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-          e('span', { style: { color: 'var(--text3)', marginRight: 6 } }, `#${rank}`), g.league),
-        e('div', { style: { whiteSpace: 'nowrap' } },
-          e('span', { style: { fontSize: 9, fontWeight: 800, color: tagc, marginRight: 6 } }, tag),
-          e('span', { style: { fontSize: 12, fontWeight: 800, color: col(g) } }, `${word(g)} by ${g.fmargin.toFixed(2)}`))),
-      e('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 5 } },
-        e('div', { style: { flex: 1, minWidth: 0 } },
-          e('div', { style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, g.my_team),
-          e('div', { style: { fontSize: 18, fontWeight: 800, color: g.fdiff >= 0 ? 'var(--text)' : 'var(--text2)' } }, g.fin_my.toFixed(2))),
-        e('div', { style: { fontSize: 11, color: 'var(--text3)' } }, 'vs'),
-        e('div', { style: { flex: 1, minWidth: 0, textAlign: 'right' } },
-          e('div', { style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, g.opponent),
-          e('div', { style: { fontSize: 18, fontWeight: 800, color: g.fdiff <= 0 ? 'var(--text)' : 'var(--text2)' } }, g.fin_opp.toFixed(2)))),
-      // while a game is live: the current score and who's left, as context
-      g.status === 'live' && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 3, textAlign: 'center' } },
-        `Now ${g.my_points.toFixed(1)}–${g.opp_points.toFixed(1)} · you: ${left(g.my_left)} · them: ${left(g.opp_left)}`),
-      // tap a game: each starter's points, same as Week Record (✅ final · 🔴 live: so far → expected · ⏳ projection)
-      open === g.league_id && g.my_players && e('div', { style: { display: 'flex', gap: 12, marginTop: 8, paddingTop: 6, borderTop: '1px solid var(--border)' } },
-        playerSide('You', g.my_players, g.fin_my), playerSide(g.opponent, g.opp_players, g.fin_opp)),
-      open !== g.league_id && e('div', { style: { fontSize: 9, color: 'var(--text3)', textAlign: 'center', marginTop: 4 } }, 'tap for player scores')); };
-  let lo = 0, rank = 0; const out = [];
-  BANDS.forEach(([hi, label]) => {
-    const band = games.filter(g => g.fmargin >= lo && g.fmargin < hi); lo = hi;
-    if (!band.length) return;
-    out.push(e('div', { key: label, className: 'sec-title', style: { fontSize: 12, fontWeight: 800, color: 'var(--text3)', margin: '12px 0 6px', textTransform: 'uppercase', letterSpacing: 0.5 } }, `${label} (${band.length})`));
-    band.forEach(g => out.push(row(g, ++rank)));
-  });
-  return e('div', null,
-    e('div', { className: 'stat-row' },
-      e(StatTile, { value: sm.within_5 ?? 0, label: 'Within 5 pts', color: 'var(--accent3)' }),
-      e(StatTile, { value: sm.within_10 ?? 0, label: 'Within 10 pts', color: 'var(--accent4)' }),
-      e(StatTile, { value: `${sm.proj_wins ?? 0}-${sm.proj_losses ?? 0}`, label: sm.in_progress || sm.not_started ? 'Final + projected' : 'Week record', color: 'var(--text)' }),
-      e(StatTile, { value: sm.blowouts ?? 0, label: 'Blowouts (40+)', color: 'var(--text3)' })),
-    e('div', { style: { display: 'flex', gap: 6, marginBottom: 6 } },
-      pill(filter === 'all', `All (${data.games.length})`, () => setFilter('all')),
-      pill(filter === 'w', 'Proj win', () => setFilter('w')), pill(filter === 'l', 'Proj loss', () => setFilter('l')),
-      sm.in_progress ? pill(filter === 'live', `Live (${sm.in_progress})`, () => setFilter('live')) : null),
-    out.length ? out : e(Alert, { type: 'info' }, e('p', null, 'No games match this filter.')),
-    data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note));
-}
-
 FF.tab({ id: 'today', label: 'Today', icon: '☀️', groups: [
   { label: 'Start here', features: [
     { id: 'weekly-digest', title: 'Weekly Digest', sub: 'Every league’s to-do list, most urgent first', icon: '☀️', tint: 'orange',
@@ -525,18 +335,12 @@ FF.tab({ id: 'today', label: 'Today', icon: '☀️', groups: [
       badge: d => d.summary && (d.summary.critical ? cnt(d.summary.critical, 'red') : cnt(d.summary.total_actions, 'orange')) },
   ]},
   { label: 'Game day', features: [
-    { id: 'theres-a-chance', title: 'There’s A Chance', sub: 'Live win % for every matchup', icon: '🎲', tint: 'blue',
-      endpoint: '/analysis/theres-a-chance', view: ThereIsAChanceView, badge: d => d.summary && cnt(d.summary.in_play, 'blue') },
-    { id: 'hail-mary', title: 'Hail Mary', sub: 'Games still in doubt and what it takes', icon: '🙏', tint: 'orange',
-      endpoint: '/analysis/hail-mary', view: HailMaryView, badge: d => d.summary && cnt(d.summary.in_doubt, 'blue') },
     { id: 'rooting-guide', title: 'Rooting Guide', sub: 'Who to cheer for and against', icon: '📣', tint: 'purple',
       endpoint: '/analysis/rooting-guide', view: RootingGuideView },
   ]},
   { label: 'This week', features: [
     { id: 'week-record', title: 'Week Record', sub: 'Projected vs expected vs final record', icon: '🎯', tint: 'green',
       endpoint: '/analysis/week-record', view: WeekRecordView },
-    { id: 'closest-games', title: 'Closest Games', sub: 'Your matchups by final (or projected final) margin', icon: '📏', tint: 'orange',
-      endpoint: '/analysis/closest-games', view: ClosestGamesView, badge: d => d.summary && cnt(d.summary.within_5, 'orange') },
     { id: 'week-analysis', title: 'Week Analysis', sub: 'Matchup by matchup breakdown', icon: '📊', tint: 'blue',
       endpoint: '/analysis/week', view: WeekAnalysisView },
     { id: 'week-review', title: 'Week Review', sub: 'Hindsight lineup, under/over-achievers', icon: '📝', tint: 'purple',

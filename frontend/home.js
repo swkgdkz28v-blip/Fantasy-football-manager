@@ -30,7 +30,7 @@ function NeedTile({ n, label, tag, color, tint, loading, onClick }) {
     e('span', { className: 't' }, label));
 }
 
-const inFinal = r => { const t = Titles.of(r); return !!(t && t.live === 'final'); };
+const inFinal = r => { if (r.title_game) return true; const t = Titles.of(r); return !!(t && t.live === 'final'); };
 // trophy shelf on the one-league page: every season you won here
 function TitleShelf({ r }) {
   const T = useTitles(), t = T.of(r);
@@ -42,6 +42,42 @@ function TitleShelf({ r }) {
       e('div', { style: { fontSize: 12, color: 'var(--text3)' } }, t.titles.length ? `${t.titles.length} title${t.titles.length > 1 ? 's' : ''} in this league${t.live === 'final' ? ' · playing for another' : ''}` : 'In the championship game this week')),
     t.live === 'final' && e(InFinalTag),
     e('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, t.titles.map(y => e('span', { key: y, style: { fontSize: 12, fontWeight: 800, color: GOLD.dark, background: '#FFF6D6', border: `1px solid ${GOLD.ring}`, borderRadius: 6, padding: '2px 8px' } }, y))));
+}
+
+// tapped top player: every league he's starting for you, and every league he's starting against you
+function TopPlayerLeagues({ p, rows, onHub, onClose, wide }) {
+  if (!p) return null;
+  const k = x => x.id || x.name, pk = k(p);
+  const mine = [], vs = [];
+  rows.forEach(r => {
+    const a = (r.my_players || []).find(x => k(x) === pk); if (a) mine.push({ r, x: a });
+    const b = (r.opp_players || []).find(x => k(x) === pk); if (b) vs.push({ r, x: b });
+  });
+  const pts = x => x.state === 'pre' ? `${fmt1(x.proj)} proj` : fmt1(x.actual);
+  const byPts = (a, b) => (b.x.actual || b.x.proj || 0) - (a.x.actual || a.x.proj || 0);
+  const line = ({ r, x }, against) => e('button', { key: (r.league_id || r.league) + (against ? 'v' : ''), className: 'sb-row', onClick: () => onHub(r),
+      style: { display: 'flex', alignItems: 'center', gap: 10, width: '100%', textAlign: 'left', padding: '9px 12px', background: 'none', border: 0, borderTop: '1px solid var(--border)', font: 'inherit', color: 'inherit', cursor: 'pointer' } },
+    e(LeaguePic, { avatar: r.avatar, name: r.league, lid: r.league_id, size: 28 }),
+    e('div', { style: { flex: 1, minWidth: 0 } },
+      e('div', { style: { fontSize: 14, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, r.league),
+      e('div', { style: { fontSize: 11, color: 'var(--text3)', display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 } },
+        inFinal(r) && e(InFinalTag),
+        e('span', { style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, against ? `${r.opp_name} starts him · ${r.statusText}` : `${x.slot || x.position || ''} · ${r.statusText}`))),
+    e('div', { style: { textAlign: 'right' } },
+      e('div', { className: 'sb-score', style: { fontSize: 17, color: against ? 'var(--accent2)' : 'var(--accent)' } }, pts(x)),
+      e('div', { style: { fontSize: 10, fontWeight: 800, color: r.color } }, r.status === 'FINAL' ? (r.kind === 'w' ? 'WON' : r.kind === 'l' ? 'LOST' : 'TIED') : r.diff > 0 ? 'WINNING' : r.diff < 0 ? 'LOSING' : 'EVEN')));
+  const head = (label, n, color) => e('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: 0.6, color, padding: '10px 12px 6px' } }, `${label} · ${n}`);
+  return e('div', { className: 'card', style: { margin: wide ? '8px 0 0' : '8px 14px 0', padding: 0, overflow: 'hidden' } },
+    e('div', { style: { display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px' } },
+      e(PlayerPic, { p, size: 36 }),
+      e('div', { style: { flex: 1, minWidth: 0 } },
+        e('div', { style: { fontSize: 15, fontWeight: 800 } }, p.name),
+        e('div', { style: { fontSize: 11, color: 'var(--text3)' } }, [p.position, p.team].filter(Boolean).join(' · '))),
+      e('button', { onClick: onClose, 'aria-label': 'Close', style: { background: 'none', border: 0, fontSize: 20, color: 'var(--text3)', cursor: 'pointer', minWidth: 40, minHeight: 40 } }, '×')),
+    head('FOR YOU', mine.length, 'var(--accent)'),
+    mine.sort(byPts).map(m => line(m, false)),
+    head('AGAINST YOU', vs.length, 'var(--accent2)'),
+    vs.length ? vs.sort(byPts).map(m => line(m, true)) : e('div', { style: { fontSize: 12, color: 'var(--text3)', padding: '0 12px 12px' } }, 'No opponent is starting him this week.'));
 }
 
 function ScoreCard({ r, myAvatar, onOpen }) {
@@ -84,6 +120,7 @@ function TodayHome({ tab, me, username, week, onWeek, onSettings, onOpen, onOpen
   const [filter, setFilter] = useState(() => store.get('sb.filter', 'closest'));
   const [q, setQ] = useState('');
   const [all, setAll] = useState(false);
+  const [topOpen, setTopOpen] = useState(null);   // the top player whose leagues are showing
   // the scoreboard goes first on its own so it shows as soon as possible; the four Needs-you checks then run together
   useEffect(() => {
     let off = false;
@@ -98,6 +135,7 @@ function TodayHome({ tab, me, username, week, onWeek, onSettings, onOpen, onOpen
   const rows = ((wr && wr.data && wr.data.results) || []).map(sbRow);
   const winning = rows.filter(r => r.kind === 'w').length, losing = rows.filter(r => r.kind === 'l').length;
   const close = rows.filter(r => r.kind === 'c' && r.status !== 'FINAL').length;
+  const finalsN = rows.filter(r => r.title_game).length;   // leagues where you're in the championship game this week
   const ql = q.trim().toLowerCase();
   let list = rows.filter(r => !ql || r.league.toLowerCase().includes(ql) || (r.opp_name || '').toLowerCase().includes(ql)
                               || (r.my_players || []).some(p => (p.name || '').toLowerCase().includes(ql)));
@@ -105,6 +143,7 @@ function TodayHome({ tab, me, username, week, onWeek, onSettings, onOpen, onOpen
   else if (filter === 'winning') list = list.filter(r => r.diff > 0).sort((a, b) => a.diff - b.diff);   // closest wins first
   else if (filter === 'losing') list = list.filter(r => r.diff < 0).sort((a, b) => b.diff - a.diff);
   else if (filter === 'playoffs') list = list.filter(r => r.bracket === 'playoff');
+  else if (filter === 'finals') list = list.filter(r => r.title_game).sort((a, b) => (a.status === 'FINAL') - (b.status === 'FINAL') || Math.abs(a.diff) - Math.abs(b.diff));
   const shownList = all || wide ? list : list.slice(0, 8);
   const setF = v => { setFilter(v); store.set('sb.filter', v); setAll(false); };
   const pill = (v, label) => e('button', { key: v, className: `pill${filter === v ? ' on' : ''}`, 'aria-pressed': filter === v, onClick: () => setF(v) }, label);
@@ -131,23 +170,29 @@ function TodayHome({ tab, me, username, week, onWeek, onSettings, onOpen, onOpen
     const k = p.id || p.name; const o = byP[k] || (byP[k] = { ...p, n: 0 });
     o.n += 1; o.actual = Math.max(o.actual || 0, p.actual || 0); o.proj = Math.max(o.proj || 0, p.proj || 0);
   }));
+  rows.forEach(r => (r.opp_players || []).forEach(p => { const o = byP[p.id || p.name]; if (o) o.against = (o.against || 0) + 1; }));
   const pl = Object.values(byP), played = pl.some(p => p.actual > 0);
   const tops = pl.sort((a, b) => played ? b.actual - a.actual : b.n - a.n || b.proj - a.proj).slice(0, wide ? 3 : 6);
   const topBlock = tops.length > 0 && e('div', null,
     e('h2', { className: 'sec-h' }, played ? 'Your top players' : 'Your most-started'),
     e('div', { style: { display: 'grid', gridTemplateColumns: `repeat(3, minmax(0,1fr))`, gap: 8, padding: wide ? 0 : '0 14px' } },
-      tops.map(p => e('div', { key: p.id || p.name, className: 'card', style: { margin: 0, padding: '10px 6px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, textAlign: 'center' } },
+      tops.map(p => e('button', { key: p.id || p.name, className: 'card', 'aria-expanded': topOpen === (p.id || p.name), onClick: () => setTopOpen(topOpen === (p.id || p.name) ? null : (p.id || p.name)),
+          style: { margin: 0, padding: '10px 6px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, textAlign: 'center', font: 'inherit', color: 'inherit', cursor: 'pointer',
+            border: topOpen === (p.id || p.name) ? '2px solid var(--accent4)' : undefined } },
         e(PlayerPic, { p, size: 48 }),
         e('span', { style: { fontSize: 12, fontWeight: 700, maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, p.name),
         e('span', { className: 'sb-score', style: { fontSize: 20, color: played ? 'var(--accent)' : 'var(--text)' } }, played ? fmt1(p.actual) : `${p.n}×`),
-        e('span', { style: { fontSize: 10, color: 'var(--text3)' } }, played ? `in ${p.n} league${p.n === 1 ? '' : 's'}` : 'leagues starting him')))));
+        e('span', { style: { fontSize: 10, color: 'var(--text3)' } }, played ? `in ${p.n} league${p.n === 1 ? '' : 's'}` : 'leagues starting him'),
+        p.against > 0 && e('span', { style: { fontSize: 10, fontWeight: 700, color: 'var(--accent2)' } }, `vs you in ${p.against}`)))),
+    topOpen && e(TopPlayerLeagues, { p: byP[topOpen], rows, onHub, onClose: () => setTopOpen(null), wide }));
 
   const scoreboard = e('div', null,
     e('div', { style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', paddingRight: wide ? 0 : 18 } },
       e('h2', { className: 'sec-h' }, 'Scoreboard'),
       e('span', { style: { fontSize: 12, color: 'var(--text3)' } }, wr && wr.data ? `${rows.length} games` : '')),
     e('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', padding: wide ? '0 0 10px' : '0 14px 10px' } },
-      pill('closest', 'Closest'), pill('winning', 'Winning'), pill('losing', 'Losing'), pill('playoffs', 'Playoffs'), pill('all', `All${rows.length ? ` ${rows.length}` : ''}`),
+      pill('closest', 'Closest'), pill('winning', 'Winning'), pill('losing', 'Losing'), pill('playoffs', 'Playoffs'),
+      (finalsN > 0 || filter === 'finals') && pill('finals', `Finals${finalsN ? ` ${finalsN}` : ''}`), pill('all', `All${rows.length ? ` ${rows.length}` : ''}`),
       e('label', { htmlFor: 'sbq', style: { position: 'absolute', left: -9999 } }, 'Find a league or player'),
       e('input', { id: 'sbq', className: 'field', value: q, onChange: ev => setQ(ev.target.value), placeholder: 'Find a league or player',
         style: { flex: wide ? '0 1 260px' : '1 1 100%', marginLeft: wide ? 'auto' : 0, padding: '9px 12px', fontSize: 16 } })),

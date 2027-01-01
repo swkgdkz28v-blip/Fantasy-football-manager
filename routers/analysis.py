@@ -28,7 +28,6 @@ SLOT_ELIGIBILITY = {
 
 ALL_POS = ("QB", "RB", "WR", "TE", "K", "DEF", "DL", "LB", "DB")
 ALL_POS_SET = set(ALL_POS)
-IDP_POS = ("DL", "LB", "DB")
 
 
 _pos_memo = {"db": None, "m": {}}
@@ -555,7 +554,7 @@ async def _none():
     return {}
 
 
-# ── GAME STATE (shared by Week Record, Closest Games, There's A Chance) ──────
+# ── GAME STATE (shared by Week Record and the scoreboard) ───────────────────
 
 def _clock_for_week(clock, week):
     """ESPN's scoreboard only describes the week it's currently showing. On Mon/Tue it can still show last
@@ -685,14 +684,20 @@ async def get_week_record(req: WeekRequest):
         lst = league.get("settings") or {}
         pws = int(lst.get("playoff_week_start") or 0)
         bracket = "regular"
+        in_final = False
         if pws and week >= pws:
             rtype = int(lst.get("playoff_round_type") or 0)
             rnd = (week - pws) // 2 + 1 if rtype == 2 else week - pws + 1
-            wb = await get_bracket(league["league_id"], "winners")
+            wb = _bracket_fill(await get_bracket(league["league_id"], "winners"))
             mine = my_roster["roster_id"]
             rounds_w = max((m.get("r") or 0) for m in wb) if wb else 0
-            in_w = any(m.get("r") == min(rnd, rounds_w) and mine in (m.get("t1"), m.get("t2")) for m in wb or [])
-            bracket = "playoff" if in_w else "consolation"
+            # Sleeper fills a round's teams only after processing the round before, so follow the bracket links too
+            R = _bracket_resolver(wb)
+            my_game = next((m for m in wb or [] if m.get("r") == min(rnd, rounds_w)
+                            and (mine in (m.get("t1"), m.get("t2")) or mine in R["teams"](m))), None)
+            bracket = "playoff" if my_game else "consolation"
+            # the championship game (Sleeper marks it p=1); the 3rd-place game in the same round doesn't count
+            in_final = bool(my_game and my_game.get("p") == 1)
 
         user_lookup = {u["user_id"]: u for u in league_users}
         roster_lookup = {r["roster_id"]: r for r in rosters}
@@ -771,7 +776,7 @@ async def get_week_record(req: WeekRequest):
             "my_players": me["players"], "opp_players": opp["players"],
             "status": status, "my_left": me["pre"] + me["live"], "opp_left": opp["pre"] + opp["live"],
             "my_actual": my_actual, "opp_actual": opp_actual, "actual_won": actual_won, "actual_tied": actual_tied,
-            "surprise": surprise, "bracket": bracket,
+            "surprise": surprise, "bracket": bracket, "title_game": in_final,
             "my_record": _rec(my_roster), "opp_record": _rec(opp_roster),
         })
 
@@ -788,189 +793,12 @@ async def get_week_record(req: WeekRequest):
             "flipped_up": sum(1 for r in results if r["flipped"] and r["exp_win"]),
             "flipped_down": sum(1 for r in results if r["flipped"] and not r["exp_win"]),
             "playoff": sum(1 for r in results if r["bracket"] == "playoff"),
+            "finals": sum(1 for r in results if r.get("title_game")),
             "consolation": sum(1 for r in results if r["bracket"] == "consolation"),
             "regular": sum(1 for r in results if r["bracket"] == "regular"),
         },
         "results": results,
     }
-
-# ── THERE'S A CHANCE ──────────────────────────────────────────────────────────
-
-@router.post("/analysis/theres-a-chance")
-async def get_theres_a_chance(req: UserRequest):
-    """Live matchup read with a real win probability.
-    Each starter is pre-game (full projection ± his season std dev), in progress (banked points +
-    the un-played share of his projection), or final (actual points only). Game state comes from
-    Sleeper's schedule feed; progress of a live game is estimated from team offensive snaps."""
-    user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
-    user_id = user["user_id"]
-    week = req.week or current_week
-    weeks_completed = max(0, min(week - 1, current_week - 1))
-    FULL_GAME_SNAPS = 64.0
-    SKIP_BELOW = 3.0      # win % below which a losing league is pushed to the "ignore" list
-
-    proj_array, stats_array, schedule, weekly_by_player = await asyncio.gather(
-        get_projections(season, week), get_stats(season, week), get_schedule(season, week),
-        _weekly_stats_by_player(season, weeks_completed),
-    )
-    chance_clock = await get_game_clock() if week >= current_week else {}
-    stats_map = build_stats_map(stats_array)
-    _cstate, chance_clock = _game_state_fn(week, week < current_week, schedule, chance_clock, stats_map, players_db)
-
-    team_status = {}
-    for g in schedule:
-        for t in (g.get("home"), g.get("away")):
-            if t:
-                team_status[t] = (g.get("status") or "").lower()
-    have_schedule = bool(team_status)
-    teams_played = {(players_db.get(pid) or {}).get("team") for pid, st in stats_map.items() if (st.get("gp") or 0) >= 1}
-
-    def game_state(pid, p):
-        return _cstate(pid, p.get("team"))
-
-    def game_progress(pid, p):
-        """0..1 share of a live game already played: live game clock, else team offensive snaps (0.5 if unknown)."""
-        c = (chance_clock or {}).get(p.get("team"))
-        if c and c.get("state") == "in":
-            return c["played"]
-        st = stats_map.get(pid) or {}
-        snaps = st.get("tm_off_snp") or st.get("tm_def_snp") or 0
-        if not snaps:
-            # borrow any teammate's team-snap count
-            for q, qs in stats_map.items():
-                if (players_db.get(q) or {}).get("team") == p.get("team") and (qs.get("tm_off_snp") or 0) > 0:
-                    snaps = qs["tm_off_snp"]; break
-        return min(max(snaps / FULL_GAME_SNAPS, 0.05), 0.97) if snaps else None
-
-    results, skipped, finished = [], [], []
-    for league in leagues:
-        if league.get("status") == "complete":
-            continue
-        ss = league.get("scoring_settings") or {}
-        proj_map = build_proj_map(proj_array, ss)
-
-        rosters, league_users, matchups = await asyncio.gather(
-            get_rosters(league["league_id"]), get_league_users(league["league_id"]), get_matchups(league["league_id"], week)
-        )
-        my_roster = next((r for r in rosters if r["owner_id"] == user_id), None)
-        if not my_roster:
-            continue
-        my_matchup = next((m for m in matchups if m["roster_id"] == my_roster["roster_id"]), None)
-        if not my_matchup or my_matchup.get("matchup_id") is None:
-            continue
-        opp_matchup = next((m for m in matchups if m.get("matchup_id") == my_matchup["matchup_id"] and m["roster_id"] != my_roster["roster_id"]), None)
-        if not opp_matchup:
-            continue
-
-        user_lookup = {u["user_id"]: u for u in league_users}
-        roster_lookup = {r["roster_id"]: r for r in rosters}
-        opp_roster = roster_lookup.get(opp_matchup["roster_id"])
-        opp_user = user_lookup.get(opp_roster["owner_id"]) if opp_roster else None
-        opp_name = (opp_user or {}).get("metadata", {}).get("team_name") or (opp_user or {}).get("display_name", "Opponent")
-        _mu = user_lookup.get(user_id)
-        my_team_name = (_mu or {}).get("metadata", {}).get("team_name") or user.get("display_name", "")
-
-        def side(matchup):
-            pts_map = matchup.get("players_points") or {}
-            banked, exp_rem, var, pre, live, done = 0.0, 0.0, 0.0, [], [], 0
-            for pid in (matchup.get("starters") or []):
-                pid = str(pid)
-                if not pid or pid == "0":
-                    continue
-                p = players_db.get(pid) or {}
-                actual = float(pts_map.get(pid, 0) or 0)
-                proj = proj_map.get(pid, 0)
-                avg, sd, gp, _ = _season_line(weekly_by_player.get(pid), ss)
-                sd = sd if (sd is not None and gp >= 2) else max(0.45 * proj, 2.0)
-                state = game_state(pid, p)
-                row = {"id": pid, "name": player_name(p), "position": p.get("position", "UNK"), "team": p.get("team", ""),
-                       "proj_pts": round(proj, 1), "actual": round(actual, 2), "state": state}
-                if state == "final":
-                    banked += actual; done += 1
-                elif state == "pre":
-                    exp_rem += proj; var += sd ** 2; pre.append(row)
-                else:
-                    frac = game_progress(pid, p)
-                    # clock unknown: assume he finishes near his projection (never adds more than half of it)
-                    rem = min(max(proj - actual, 0.0), proj * 0.5) if frac is None else max(proj * (1 - frac), 0.0)
-                    left_share = 0.5 if frac is None else (1 - frac)
-                    banked += actual; exp_rem += rem; var += (sd * left_share ** 0.5) ** 2
-                    row.update({"progress": round(frac * 100) if frac is not None else None, "remaining_proj": round(rem, 1)})
-                    live.append(row)
-            return {"banked": round(banked, 2), "exp_remaining": round(exp_rem, 1), "expected": round(banked + exp_rem, 1),
-                    "sd": round(var ** 0.5, 1), "pre": pre, "live": live, "done": done}
-
-        me, opp = side(my_matchup), side(opp_matchup)
-        my_live_pts = float(my_matchup.get("points") or 0)
-        opp_live_pts = float(opp_matchup.get("points") or 0)
-        # Sleeper's matchup.points is authoritative for banked totals; use it when it has data
-        if my_live_pts > 0 or opp_live_pts > 0:
-            me["expected"] = round(my_live_pts + me["exp_remaining"], 1); me["banked"] = round(my_live_pts, 2)
-            opp["expected"] = round(opp_live_pts + opp["exp_remaining"], 1); opp["banked"] = round(opp_live_pts, 2)
-
-        diff = me["expected"] - opp["expected"]
-        tot_sd = (me["sd"] ** 2 + opp["sd"] ** 2) ** 0.5
-        all_done = not me["pre"] and not me["live"] and not opp["pre"] and not opp["live"]
-        if all_done or tot_sd < 1e-6:
-            win_prob = 100.0 if diff > 0 else 0.0 if diff < 0 else 50.0
-        else:
-            win_prob = round(100 * 0.5 * (1 + math.erf(diff / (tot_sd * math.sqrt(2)))), 1)
-
-        if all_done:
-            status = "WON" if diff > 0 else "LOST" if diff < 0 else "TIED"
-        elif win_prob >= 95:   status = "LOCKED IN"
-        elif win_prob >= 70:   status = "WINNING"
-        elif win_prob >= 45:   status = "COIN FLIP"
-        elif win_prob >= 25:   status = "THERE'S A CHANCE"
-        elif win_prob >= 8:    status = "LONG SHOT"
-        else:                  status = "ELIMINATED"
-
-        # what has to happen: points per remaining player needed to pull even
-        my_left = len(me["pre"]) + len(me["live"]); opp_left = len(opp["pre"]) + len(opp["live"])
-        need = None
-        if diff < 0 and my_left > 0:
-            need = round((opp["expected"] - me["banked"]) / my_left, 1)
-
-        entry = {
-            "league": league["name"], "team": my_team_name, "opp_name": opp_name,
-            "status": status, "win_prob": win_prob,
-            "my_live": me["banked"], "opp_live": opp["banked"],
-            "my_exp": me["expected"], "opp_exp": opp["expected"],
-            "my_remaining_proj": me["exp_remaining"], "opp_remaining_proj": opp["exp_remaining"],
-            "my_sd": me["sd"], "opp_sd": opp["sd"],
-            "my_remaining": me["pre"], "opp_remaining": opp["pre"],
-            "my_in_progress": me["live"], "opp_in_progress": opp["live"],
-            "my_left": my_left, "opp_left": opp_left,
-            "lead": round(me["banked"] - opp["banked"], 2), "exp_margin": round(diff, 1),
-            "need_per_player": need,
-            # legacy keys some views/digest still read
-            "my_max": me["expected"], "opp_max": opp["expected"],
-        }
-        if all_done:
-            finished.append(entry)
-        elif status == "ELIMINATED" and win_prob < SKIP_BELOW:
-            skipped.append(entry)
-        else:
-            results.append(entry)
-
-    # Closest games first — that's where attention goes
-    results.sort(key=lambda r: abs(r["win_prob"] - 50))
-    skipped.sort(key=lambda r: -r["win_prob"])
-    finished.sort(key=lambda r: (r["status"] != "WON", r["league"]))
-    return {
-        "week": week, "have_schedule": have_schedule,
-        "summary": {
-            "in_play": len(results), "finished": len(finished), "ignored": len(skipped),
-            "won": sum(1 for r in finished if r["status"] == "WON"), "lost": sum(1 for r in finished if r["status"] == "LOST"),
-            "favored": sum(1 for r in results if r["win_prob"] >= 50), "underdog": sum(1 for r in results if r["win_prob"] < 50),
-            "expected_wins": round(sum(r["win_prob"] for r in results) / 100 + sum(1 for r in finished if r["status"] == "WON"), 1),
-        },
-        "results": results, "skipped": skipped, "finished": finished,
-        "note": "Win % = chance your final beats theirs: banked points + remaining projection per player, with each player's "
-                "season std dev as uncertainty. In-progress players keep the un-played share of their projection "
-                "(estimated from team snaps). Leagues under 3% are listed as ignorable; finished matchups are at the bottom.",
-    }
-
 
 # ── SHARED LINEUP HELPER ──────────────────────────────────────────────────────
 
@@ -1862,49 +1690,6 @@ def _tier_record_verdict(ev):
         "exp_wins": exp_wins, "luck": luck,
         "games_left": games_left, "games_back": games_back, "reachable": reachable, "progress": round(progress, 2),
     }
-
-
-@router.post("/analysis/tier-records")
-async def get_tier_records(req: UserRequest):
-    user, season, current_week, evals = await _evaluate_all(req.username, req.week)
-    results = []
-    for league, my_team_name, ev in evals:
-        v = _tier_record_verdict(ev)
-        results.append({
-            "league": league["name"], "team": my_team_name,
-            "record": f"{ev['wins']}-{ev['losses']}" + (f"-{ev['ties']}" if ev["ties"] else ""),
-            "wins": ev["wins"], "losses": ev["losses"], "ties": ev["ties"], "games_played": ev["games_played"], "win_pct": ev["win_pct"],
-            "fpts": ev["fpts"], "fpa": ev["fpa"],
-            "rank": ev["rank"], "total_teams": ev["total_teams"], "in_playoffs": ev["in_playoffs"], "playoff_spots": ev["playoff_spots"],
-            "tier": ev["roster_tier"], "tier_color": ev["roster_tier_color"], "tier_icon": ev["roster_tier_icon"],
-            "roster_composite": ev["roster_composite"], "blended_tier": ev["tier"],
-            "scores": ev["scores"], "avg_age": ev["avg_age"], "pts_vs_avg": ev["pts_vs_avg"],
-            **v,
-        })
-
-    tier_order = {"Juggernaut": 0, "Contender": 1, "Fringe": 2, "Rebuild": 3}
-    results.sort(key=lambda r: (tier_order.get(r["tier"], 9), r["win_pct"], -r["roster_composite"]))
-
-    by_tier = {}
-    for r in results:
-        t = by_tier.setdefault(r["tier"], {"tier": r["tier"], "color": r["tier_color"], "icon": r["tier_icon"],
-                                          "leagues": 0, "wins": 0, "losses": 0, "ties": 0, "flagged": 0, "under_500": 0})
-        t["leagues"] += 1; t["wins"] += r["wins"]; t["losses"] += r["losses"]; t["ties"] += r["ties"]
-        t["flagged"] += 1 if r["flagged"] else 0
-        t["under_500"] += 1 if r["games_played"] > 0 and r["win_pct"] < 0.5 else 0
-    for t in by_tier.values():
-        g = t["wins"] + t["losses"] + t["ties"]
-        t["win_pct"] = round((t["wins"] + 0.5 * t["ties"]) / g, 3) if g else None
-
-    summary = {
-        "leagues": len(results),
-        "flagged": sum(1 for r in results if r["flagged"]),
-        "fire_sale": sum(1 for r in results if r["status"] in ("FIRE SALE", "PIVOT TO REBUILD")),
-        "on_track": sum(1 for r in results if r["status"] in ("ON TRACK", "ON SCHEDULE")),
-        "overachieving": sum(1 for r in results if r["status"] in ("OVERACHIEVING", "AHEAD OF SCHEDULE")),
-        "by_tier": [by_tier[t] for t in ("Juggernaut", "Contender", "Fringe", "Rebuild") if t in by_tier],
-    }
-    return {"week": current_week, "summary": summary, "results": results}
 
 
 # ── TEAM DEEP DIVE (one league, one team, everything) ─────────────────────────
@@ -3570,7 +3355,6 @@ async def get_weekly_digest(req: UserRequest):
         safe("optimal", get_optimal_lineup(r)),
         safe("waiver", get_waiver_watch(r)),
         safe("odds", get_playoff_odds(r)),
-        safe("chance", get_theres_a_chance(r)),
     )
     data = {name: d for name, d, _ in parts}
     errors = [f"{name}: {err}" for name, _, err in parts if err]
@@ -3624,9 +3408,6 @@ async def get_weekly_digest(req: UserRequest):
         if ng and ng.get("swing", 0) >= 20:
             add(name, x.get("team"), "HIGH", "must_win", f"Must-win vs {ng['opp_name']}: playoff odds {ng['playoff_if_win']}% if win, {ng['playoff_if_loss']}% if loss", f"Win prob {ng['win_prob']}%")
         add(name, x.get("team"), "INFO", "odds", f"{x['status']} — {x['playoff_pct']}% playoffs, {x['record']} (#{x['rank']}/{x['total_teams']})", x["advice"])
-    for x in (data.get("chance") or {}).get("results", []):
-        if x["status"] in ("COIN FLIP", "THERE'S A CHANCE", "LONG SHOT"):
-            add(x["league"], x.get("team"), "INFO", "live", f"Live: {x['status']} ({x['win_prob']}%) — {x['my_live']} vs {x['opp_live']} ({x['my_left']} / {x['opp_left']} players left)")
 
     # Make sure every league appears, even with nothing to do
     for lg in leagues:
@@ -4073,338 +3854,6 @@ async def get_player_lookup(req: UserPlayerRequest):
                     "ir": sum(1 for r in owned if r["role"] == "IR"),
                     "against": len(against), "available": len(available), "elsewhere": len(elsewhere)},
         "owned": owned, "against": against, "available": available, "elsewhere": elsewhere,
-    }
-
-
-# ── TRADE FINDER (acquire a specific player) ──────────────────────────────────
-
-def _age_mult(pos, age, superflex):
-    """Dynasty age curve per position. Returns a multiplier on per-game production."""
-    a = age or 27
-    if pos == "RB":
-        m = 1.15 if a <= 24 else 1.0 if a <= 26 else 0.85 if a == 27 else 0.7 if a == 28 else 0.55 if a == 29 else 0.4
-    elif pos == "WR":
-        m = 1.15 if a <= 24 else 1.0 if a <= 28 else 0.9 if a == 29 else 0.8 if a == 30 else 0.65 if a == 31 else 0.5
-    elif pos == "TE":
-        m = 1.1 if a <= 25 else 1.0 if a <= 29 else 0.85 if a == 30 else 0.7
-    elif pos == "QB":
-        m = 1.1 if a <= 26 else 1.0 if a <= 32 else 0.85 if a <= 35 else 0.65
-        if superflex:
-            m *= 1.3
-    elif pos in ("DL", "LB", "DB"):
-        m = 1.05 if a <= 25 else 1.0 if a <= 28 else 0.85 if a <= 30 else 0.65
-    else:
-        m = 0.3   # K / DEF carry little dynasty value
-    return m
-
-
-def _dyn_value(ppg, pos, age, superflex):
-    """Dynasty trade value: production × age curve, convexed so studs > two average players."""
-    base = max(ppg, 0) * _age_mult(pos, age, superflex)
-    return round(base ** 1.3, 1)
-
-
-def _owned_picks(roster_id, rosters, traded_picks, season, draft_rounds, seasons_ahead=2):
-    """Future picks a roster holds: its own unless traded away, plus any acquired."""
-    picks = []
-    for yr in range(1, seasons_ahead + 1):
-        yr_s = str(int(season) + yr)
-        for rnd in range(1, draft_rounds + 1):
-            for r in rosters:
-                orig = r["roster_id"]
-                owner = orig
-                for tp in traded_picks:
-                    if str(tp.get("season")) == yr_s and tp.get("round") == rnd and tp.get("roster_id") == orig:
-                        owner = tp.get("owner_id")
-                if owner == roster_id:
-                    picks.append({"season": yr_s, "round": rnd, "original_roster": orig, "years_out": yr})
-    return picks
-
-
-@router.post("/analysis/trade-finder")
-async def get_trade_finder(req: UserPlayerRequest):
-    """For every league where another manager owns the named player, build two trade offers from the
-    user's assets (players + future picks, up to 4-for-1) that the other side would plausibly accept:
-    value parity with a premium, aimed at their roster needs and their contender/rebuild posture."""
-    user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
-    user_id = user["user_id"]
-    week = req.week or current_week
-    weeks_completed = max(0, min(week - 1, current_week - 1))
-    PROTECT = 3
-    MAX_ASSETS = 4
-
-    q = " ".join((req.player_name or "").lower().split())
-    if not q:
-        raise HTTPException(status_code=400, detail="Enter a player name.")
-    POS = ALL_POS_SET
-    nm = lambda p: player_name(p).lower()
-    exact = [(pid, p) for pid, p in players_db.items() if p.get("position") in POS and nm(p) == q]
-    cands = exact or [(pid, p) for pid, p in players_db.items() if p.get("position") in POS and (q in nm(p) or q == (p.get("last_name") or "").lower())]
-    cands.sort(key=lambda t: (not t[1].get("team"), (t[1].get("status") or "") != "Active", nm(t[1])))
-    if not cands:
-        raise HTTPException(status_code=404, detail=f"No player matching '{req.player_name}'.")
-    active = [c for c in cands if c[1].get("team")] or cands
-    if len(active) > 1 and not exact:
-        return {"ambiguous": True, "query": req.player_name,
-                "matches": [{"id": pid, "name": player_name(p), "position": p.get("position"), "team": p.get("team") or "FA"} for pid, p in active[:12]]}
-    tpid, tp = active[0]
-    target = {"id": tpid, "name": player_name(tp), "position": tp.get("position"), "team": tp.get("team") or "FA",
-              "age": tp.get("age"), "injury_status": tp.get("injury_status")}
-
-    proj_array, weekly_by_player = await asyncio.gather(get_projections(season, week), _weekly_stats_by_player(season, weeks_completed))
-    all_rosters, all_users, all_traded = await asyncio.gather(
-        asyncio.gather(*[get_rosters(lg["league_id"]) for lg in leagues]),
-        asyncio.gather(*[get_league_users(lg["league_id"]) for lg in leagues]),
-        asyncio.gather(*[get_traded_picks(lg["league_id"]) for lg in leagues]),
-    )
-
-    results, no_offer, free_agent, mine = [], [], [], []
-    for league, rosters, league_users, traded in zip(leagues, all_rosters, all_users, all_traded):
-        my = next((r for r in rosters if r["owner_id"] == user_id), None)
-        if not my:
-            continue
-        users = {u["user_id"]: u for u in league_users}
-        tname = lambda r: (users.get(r.get("owner_id")) or {}).get("metadata", {}).get("team_name") or (users.get(r.get("owner_id")) or {}).get("display_name") or f"Team {r['roster_id']}"
-        holder = next((r for r in rosters if tpid in {str(x) for x in (r.get("players") or [])}), None)
-        if holder is None:
-            free_agent.append({"league": league["name"], "team": tname(my)}); continue
-        if holder["roster_id"] == my["roster_id"]:
-            mine.append({"league": league["name"], "team": tname(my)}); continue
-
-        ss = league.get("scoring_settings") or {}
-        proj_map = build_proj_map(proj_array, ss)
-        slots = [x for x in league.get("roster_positions", []) if x not in ("BN", "IR", "TAXI")]
-        superflex = "SUPER_FLEX" in slots
-        draft_rounds = int((league.get("settings") or {}).get("draft_rounds") or 4)
-
-        def ppg(pid):
-            avg, sd, gp, _ = _season_line(weekly_by_player.get(pid), ss)
-            proj = proj_map.get(pid, 0)
-            return 0.5 * proj + 0.5 * avg if gp >= 2 else proj
-        def pl(pid):
-            p = players_db.get(pid)
-            if not p or p.get("position") not in POS:
-                return None
-            v = _dyn_value(ppg(pid), p["position"], p.get("age"), superflex)
-            return {"type": "player", "id": pid, "name": player_name(p), "position": p["position"], "team": p.get("team") or "FA",
-                    "age": p.get("age"), "ppg": round(ppg(pid), 1), "value": v, "injury_status": p.get("injury_status")}
-
-        # League-wide value distribution → pick values + position baselines
-        all_vals = sorted([x["value"] for r in rosters for pid in (r.get("players") or []) if (x := pl(str(pid)))], reverse=True)
-        def pct(pq):
-            if not all_vals: return 0
-            return all_vals[min(int(len(all_vals) * (1 - pq)), len(all_vals) - 1)]
-        pick_val = {1: pct(0.80), 2: pct(0.55), 3: pct(0.35), 4: pct(0.20)}
-        def pick_value(pk):
-            base = pick_val.get(pk["round"], pct(0.1))
-            return round(base * (0.85 ** (pk["years_out"] - 1)), 1)
-
-        # Their side: tier, needs, their lineup value at each position
-        their_ev = _evaluate_league(league, holder, rosters, traded, players_db, proj_map, season, current_week)
-        their_players = [x for pid in (holder.get("players") or []) if (x := pl(str(pid)))]
-        their_players.sort(key=lambda x: -x["value"])
-        tgt = next((x for x in their_players if x["id"] == tpid), None) or pl(tpid)
-        target_value = tgt["value"]
-        their_top3 = {x["id"] for x in their_players[:3]}
-        # position needs: how many startable they have vs how many they need to start
-        def pos_demand(pos):
-            ded = sum(1 for sl in slots if sl == pos)
-            flex = sum(1 / len(SLOT_ELIGIBILITY[sl]) for sl in slots if sl in SLOT_ELIGIBILITY and len(SLOT_ELIGIBILITY[sl]) > 1 and pos in SLOT_ELIGIBILITY[sl] and sl != "SUPER_FLEX")
-            if pos == "QB" and superflex: flex += 1.0
-            return ded + int(flex + 0.5)
-        lg_pos_vals = {}
-        for r in rosters:
-            for pid in (r.get("players") or []):
-                x = pl(str(pid))
-                if x: lg_pos_vals.setdefault(x["position"], []).append(x["value"])
-        def startable_cut(pos):  # value of the Nth best at that position league-wide, N = teams × demand
-            vals = sorted(lg_pos_vals.get(pos, []), reverse=True)
-            n = max(len(rosters) * max(pos_demand(pos), 1) - 1, 0)
-            return vals[min(n, len(vals) - 1)] if vals else 0
-        def need_of(roster_players, pos, exclude=set()):
-            have = sum(1 for x in roster_players if x["position"] == pos and x["id"] not in exclude and x["value"] >= startable_cut(pos))
-            return pos_demand(pos) - have      # >0 short, <0 surplus
-        tf_pos = [x for x in ("QB", "RB", "WR", "TE") + IDP_POS if x in league_positions(league)]
-        their_need = {pos: need_of(their_players, pos, exclude={tpid}) for pos in tf_pos}
-        rebuild = their_ev["roster_tier"] in ("Rebuild", "Fringe")
-        contender = their_ev["roster_tier"] in ("Juggernaut", "Contender")
-
-        # My side: assets
-        my_players = [x for pid in (my.get("players") or []) if (x := pl(str(pid))) and x["position"] in tf_pos]
-        my_players.sort(key=lambda x: -x["value"])
-        protected = {x["id"] for x in my_players[:PROTECT]}
-        tgt_v_for_pool = (next((x for x in their_players if x["id"] == tpid), None) or pl(tpid))["value"]
-        # candidates closest in value to the target (so cheap targets get cheap offers), not just my best players
-        tradeable = sorted([x for x in my_players if x["id"] not in protected and (x["injury_status"] or "").upper() not in ("IR", "PUP", "OUT")],
-                           key=lambda x: abs(x["value"] - tgt_v_for_pool))[:14]
-        my_picks = [{"type": "pick", "id": f"pick-{pk['season']}-{pk['round']}-{pk['original_roster']}",
-                     "name": f"{pk['season']} Round {pk['round']}" + ("" if pk["original_roster"] == my["roster_id"] else f" (via {tname(next(r for r in rosters if r['roster_id'] == pk['original_roster']))})"),
-                     "round": pk["round"], "season": pk["season"], "years_out": pk["years_out"], "value": pick_value(pk)}
-                    for pk in _owned_picks(my["roster_id"], rosters, traded, season, min(draft_rounds, 4))]
-        my_picks.sort(key=lambda x: -x["value"])
-        my_picks = my_picks[:6]
-        my_need_after = lambda sent_ids: {pos: need_of(my_players, pos, exclude=sent_ids) for pos in tf_pos}
-        my_need_before = my_need_after(set())
-
-        premium = 1.05 + (0.10 if tpid in their_top3 else 0) - (0.03 if their_need.get(target["position"], 0) < 0 else 0)
-        lo, hi = target_value * premium, target_value * premium * 1.18
-
-        from itertools import combinations
-        assets = [a for a in tradeable if a["value"] >= 1.0] + my_picks   # no zero-value throw-ins
-        offers = []
-        for k in range(1, MAX_ASSETS + 1):
-            for combo in combinations(assets, k):
-                sv = sum(a["value"] for a in combo)
-                if sv < lo * 0.97 or sv > hi * 1.05:
-                    continue
-                players_sent = [a for a in combo if a["type"] == "player"]
-                picks_sent = [a for a in combo if a["type"] == "pick"]
-                # quality rule: no quantity-for-quality dumps — best piece ≥ 45% of target (picks-only exempt for rebuilders)
-                best_piece = max(a["value"] for a in combo)
-                if players_sent and best_piece < 0.45 * target_value:
-                    continue
-                if not players_sent and not rebuild and k > 2:
-                    continue
-                # my lineup rule: don't drop below demand at any position (target joins my roster)
-                sent_ids = {a["id"] for a in players_sent}
-                after = my_need_after(sent_ids)
-                after[target["position"]] = after.get(target["position"], 0) - (1 if tgt["value"] >= startable_cut(target["position"]) else 0)
-                # the trade must not make any position shortage worse than it already is
-                if any(after[pos] > max(my_need_before[pos], 0) for pos in after):
-                    continue
-                # fit score
-                fit = 0.0
-                for a in players_sent:
-                    n = their_need.get(a["position"], 0)
-                    fit += 1.0 if n > 0 else -0.6 if n < -1 else 0.1
-                    if contender and a["value"] >= startable_cut(a["position"]): fit += 0.4
-                    if rebuild and (a["age"] or 30) <= 25: fit += 0.4
-                    if rebuild and (a["age"] or 0) >= 28: fit -= 0.5
-                for a in picks_sent:
-                    fit += (0.9 if rebuild else 0.2 if contender else 0.5) * (1.2 if a["round"] == 1 else 0.8)
-                parity = sv / target_value
-                over = max(parity - premium, 0)
-                score = fit - 1.5 * over - 0.25 * (k - 1) + (0.3 if lo <= sv <= hi else 0)
-                offers.append({"assets": list(combo), "send_value": round(sv, 1), "ratio": round(parity, 2), "fit": round(fit, 2),
-                               "score": round(score, 2), "has_pick": bool(picks_sent), "n": k})
-        if not offers:
-            no_offer.append({"league": league["name"], "team": tname(my), "owner": tname(holder), "target_value": target_value,
-                             "reason": "can't reach value without touching your protected top 3" if tradeable or my_picks else "no tradeable assets"})
-            continue
-        offers.sort(key=lambda o: -o["score"])
-        o1 = offers[0]
-        # second offer: a different shape — include a pick if the first didn't (or vice-versa), else next-best distinct set
-        ids1 = {a["id"] for a in o1["assets"]}
-        distinct = [o for o in offers if not ids1 <= {a["id"] for a in o["assets"]} and not {a["id"] for a in o["assets"]} <= ids1]
-        alt = [o for o in distinct if o["has_pick"] != o1["has_pick"]] or distinct
-        o2 = alt[0] if alt else None
-        def why(o):
-            bits = []
-            needs = [a["position"] for a in o["assets"] if a["type"] == "player" and their_need.get(a["position"], 0) > 0]
-            if needs: bits.append(f"fills their {'/'.join(sorted(set(needs)))} need")
-            if any(a["type"] == "pick" for a in o["assets"]): bits.append("picks suit a rebuilder" if rebuild else "pick sweetener")
-            bits.append(f"{int(round(o['ratio'] * 100))}% of his value")
-            return " · ".join(bits)
-        def grade(o):
-            return "A" if o["score"] >= 2.0 else "B" if o["score"] >= 1.0 else "C" if o["score"] >= 0.3 else "D"
-        fmt = lambda o: o and {**o, "why": why(o), "grade": grade(o)}
-        results.append({
-            "league": league["name"], "team": tname(my), "owner": tname(holder),
-            "owner_tier": their_ev["roster_tier"], "owner_tier_color": their_ev["roster_tier_color"], "owner_record": f"{their_ev['wins']}-{their_ev['losses']}",
-            "target_value": target_value, "target_ppg": tgt["ppg"], "target_is_their_top3": tpid in their_top3,
-            "their_need_at_pos": their_need.get(target["position"], 0), "superflex": superflex,
-            "premium": round(premium, 2), "ask_range": [round(lo, 1), round(hi, 1)],
-            "offers": [fmt(o1)] + ([fmt(o2)] if o2 else []),
-            "protected": [x["name"] for x in my_players[:PROTECT]],
-            "feasibility": o1["score"],
-        })
-
-    results.sort(key=lambda r: -r["feasibility"])
-    return {
-        "week": week, "player": target,
-        "summary": {"leagues": len(leagues), "offers_built": len(results), "no_offer": len(no_offer), "free_agent": len(free_agent), "already_mine": len(mine),
-                    "a_grade": sum(1 for r in results if r["offers"][0]["grade"] == "A")},
-        "results": results, "no_offer": no_offer, "free_agent": free_agent, "mine": mine,
-        "note": "Values = league-scored per-game production × a dynasty age curve (QBs boosted in superflex), convexed so stars outweigh depth. "
-                "Picks are priced off that league's player value distribution (1st ≈ 80th percentile player, discounted 15%/yr out). "
-                "Offers send 105–120%+ of his value (more if he's their top-3), favor positions they're short at, respect your top-3 protect list, "
-                "never leave you short at a position, and cap at 4-for-1.",
-    }
-
-
-# ── HAIL MARY (games still in doubt + what it takes) ──────────────────────────
-
-@router.post("/analysis/hail-mary")
-async def get_hail_mary(req: UserRequest):
-    """Only matchups that are genuinely still in doubt (10–90% win probability, players left to play).
-    For each: points you need from your remaining players, scaled per player by projection, and what
-    the opponent's remaining players must be held under."""
-    LOW, HIGH = 10.0, 90.0
-    base = await get_theres_a_chance(req)
-    results, ignored_win, ignored_loss = [], [], []
-
-    for r in base["results"]:
-        if r["my_left"] + r["opp_left"] == 0:
-            continue
-        if r["win_prob"] > HIGH:
-            ignored_win.append({"league": r["league"], "win_prob": r["win_prob"]}); continue
-        if r["win_prob"] < LOW:
-            ignored_loss.append({"league": r["league"], "win_prob": r["win_prob"]}); continue
-
-        my_need = round(max(r["opp_exp"] - r["my_live"], 0), 1)       # to pass their expected final
-        their_need = round(max(r["my_exp"] - r["opp_live"], 0), 1)    # what they need to pass yours
-        my_rem, opp_rem = r["my_remaining_proj"], r["opp_remaining_proj"]
-
-        def per_player(rows_pre, rows_live, total_needed, total_proj):
-            scale = (total_needed / total_proj) if total_proj > 0 else None
-            out = []
-            for p in rows_live + rows_pre:
-                proj = p.get("remaining_proj", p.get("proj_pts", 0)) or 0
-                out.append({**p, "rem_proj": round(proj, 1),
-                            "needs": round(proj * scale, 1) if scale is not None else None})
-            return sorted(out, key=lambda x: -x["rem_proj"])
-
-        mine = per_player(r["my_remaining"], r["my_in_progress"], my_need, my_rem)
-        theirs = per_player(r["opp_remaining"], r["opp_in_progress"], their_need, opp_rem)
-
-        if r["my_left"] == 0:
-            situation, headline = "SWEAT IT OUT", f"You're done at {r['my_live']}. Their {r['opp_left']} remaining must score under {round(r['my_live'] - r['opp_live'], 1)} (projected {opp_rem})."
-        elif r["opp_left"] == 0:
-            situation, headline = "YOUR MOVE", f"They're done at {r['opp_live']}. You need {round(max(r['opp_live'] - r['my_live'], 0) + 0.01, 1)} from {r['my_left']} player{'s' if r['my_left'] != 1 else ''} (projected {my_rem})."
-        elif r["my_live"] >= r["opp_live"] and r["win_prob"] >= 50:
-            situation, headline = "HOLD ON", f"Ahead {r['my_live']}–{r['opp_live']}. Their {r['opp_left']} need {their_need} (projected {opp_rem}) to pass your expected {r['my_exp']}."
-        elif my_need > my_rem * 1.15:
-            situation, headline = "HAIL MARY", f"Need {my_need} from {r['my_left']} player{'s' if r['my_left'] != 1 else ''} — {int(round(100 * my_need / my_rem)) if my_rem else '∞'}% of their projection."
-        else:
-            situation, headline = "IN REACH", f"Need {my_need} from {r['my_left']} player{'s' if r['my_left'] != 1 else ''}, projected {my_rem}."
-
-        pace = round(100 * my_need / my_rem) if my_rem > 0 and r["my_left"] > 0 else None
-        results.append({
-            "league": r["league"], "team": r["team"], "opp_name": r["opp_name"],
-            "win_prob": r["win_prob"], "situation": situation, "headline": headline,
-            "my_live": r["my_live"], "opp_live": r["opp_live"], "my_exp": r["my_exp"], "opp_exp": r["opp_exp"],
-            "my_left": r["my_left"], "opp_left": r["opp_left"],
-            "my_need": my_need, "my_remaining_proj": my_rem, "pace_pct": pace,
-            "their_need": their_need, "opp_remaining_proj": opp_rem,
-            "hold_under": round(r["my_live"] - r["opp_live"], 1) if r["my_left"] == 0 else None,
-            "my_players": mine, "their_players": theirs,
-        })
-
-    results.sort(key=lambda x: abs(x["win_prob"] - 50))
-
-    return {
-        "week": base["week"], "have_schedule": base["have_schedule"],
-        "summary": {
-            "in_doubt": len(results),
-            "favored": sum(1 for x in results if x["win_prob"] >= 50),
-            "underdog": sum(1 for x in results if x["win_prob"] < 50),
-            "ignored_locked": len(ignored_win), "ignored_lost": len(ignored_loss) + len(base.get("skipped", [])),
-            "finished": len(base.get("finished", [])),
-            "swing_wins": round(sum(x["win_prob"] for x in results) / 100, 1),
-        },
-        "results": results,
-        "note": f"Shows only matchups between {int(LOW)}% and {int(HIGH)}% win probability with players still to play. "
-                "'Needs' scales each remaining player's projection to the total required — the share he has to deliver.",
     }
 
 
@@ -5549,114 +4998,6 @@ async def get_recent_trades(req: UserRequest):
         "results": results, "quiet": quiet,
         "note": f"Completed trades from week{'s' if len(weeks) > 1 else ''} {'–'.join(str(w) for w in weeks)}. "
                 "Pending or rejected offers aren't visible through Sleeper's public data.",
-    }
-
-
-# ── CLOSEST GAMES (your matchups, closest score → biggest blowout) ────────────
-
-@router.post("/analysis/closest-games")
-async def get_closest_games(req: UserRequest):
-    """The user's matchup in every league for the week, ordered by the current scoring margin, closest first.
-    Shows each side's score, win/loss (or leading/trailing while games are live) and how many starters each
-    side still has playing or yet to play, so a close game that's still open is easy to spot."""
-    user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
-    user_id = user["user_id"]
-    week = req.week or current_week
-    week_completed = week < current_week
-    fetched, stats_array, schedule, clock, proj_array = await asyncio.gather(
-        asyncio.gather(*[asyncio.gather(get_rosters(lg["league_id"]), get_league_users(lg["league_id"]),
-                                        get_matchups(lg["league_id"], week)) for lg in leagues]),
-        get_stats(season, week), get_schedule(season, week),
-        get_game_clock() if week >= current_week else _none(), get_projections(season, week))
-    stats_map = build_stats_map(stats_array)
-    _state, clock = _game_state_fn(week, week_completed, schedule, clock, stats_map, players_db)
-
-    def state(pid, pts):
-        return _state(pid, (players_db.get(pid) or {}).get("team"), pts)
-
-    def side(m, proj_map):
-        """Score so far plus a per-starter breakdown, same rules as Week Record: final → actual points ·
-        live → actual so far + projection × share of game left · pre → projection."""
-        pts_map = m.get("players_points") or {}
-        live = pre = 0
-        rows = []
-        exp = 0.0
-        for pid in (m.get("starters") or []):
-            pid = str(pid)
-            if not pid or pid == "0":
-                continue
-            p = players_db.get(pid) or {}
-            actual = float(pts_map.get(pid) or 0)
-            proj = float(proj_map.get(pid, 0) or 0)
-            s = state(pid, actual)
-            if s == "final":
-                used = actual
-            elif s == "live":
-                live += 1
-                c = clock.get(p.get("team")) if clock else None
-                frac = c.get("played") if c and c.get("state") == "in" else None
-                if frac is None:
-                    snaps = (stats_map.get(pid) or {}).get("tm_off_snp") or 0
-                    frac = min(max(snaps / 64.0, 0.05), 0.97) if snaps else None
-                left = min(max(proj - actual, 0.0), proj * 0.5) if frac is None else max(proj * (1 - frac), 0.0)
-                used = actual + left
-            else:
-                pre += 1
-                used = proj
-            exp += used
-            rows.append({"name": player_name(p) or pid, "position": p.get("position"), "team": p.get("team"),
-                         "state": s, "proj": round(proj, 1), "actual": round(actual, 2), "used": round(used, 1)})
-        return round(float(m.get("custom_points") or m.get("points") or 0), 2), live, pre, rows, round(exp, 2)
-
-    games = []
-    for order, (lg, (rosters, league_users, matchups)) in enumerate(zip(leagues, fetched)):
-        my = next((r for r in rosters if r.get("owner_id") == user_id), None)
-        if not my:
-            continue
-        mm = next((m for m in matchups or [] if m["roster_id"] == my["roster_id"]), None)
-        if not mm or mm.get("matchup_id") is None:
-            continue
-        om = next((m for m in matchups if m.get("matchup_id") == mm["matchup_id"] and m["roster_id"] != my["roster_id"]), None)
-        if not om:
-            continue
-        opp_r = next((r for r in rosters if r["roster_id"] == om["roster_id"]), None)
-        proj_map = build_proj_map(proj_array, lg.get("scoring_settings") or {})
-        my_pts, my_live, my_pre, my_rows, my_exp = side(mm, proj_map)
-        op_pts, op_live, op_pre, op_rows, op_exp = side(om, proj_map)
-        done = week_completed or not (my_live or my_pre or op_live or op_pre)
-        diff = round(my_pts - op_pts, 2)
-        if done:
-            result = "W" if diff > 0 else "L" if diff < 0 else "T"
-        else:
-            result = "Leading" if diff > 0 else "Trailing" if diff < 0 else "Tied"
-        # how close the game ENDS: actual final score, or the projected final (live/not started)
-        f_my, f_op = (my_pts, op_pts) if done else (my_exp, op_exp)
-        fdiff = round(f_my - f_op, 2)
-        status = "final" if done else "live" if (my_pts or op_pts or my_live or op_live) else "proj"
-        games.append({"fin_my": round(f_my, 2), "fin_opp": round(f_op, 2), "fdiff": fdiff, "fmargin": abs(fdiff), "status": status,
-                      "order": order, "league_id": lg["league_id"], "league": lg["name"],
-                      "my_team": _team_name(my, league_users, user.get("display_name", "")),
-                      "opponent": _team_name(opp_r, league_users, "Opponent"),
-                      "my_points": my_pts, "opp_points": op_pts, "diff": diff, "margin": abs(diff),
-                      "final": done, "result": result, "started": bool(my_pts or op_pts),
-                      "my_left": {"live": my_live, "pre": my_pre}, "opp_left": {"live": op_live, "pre": op_pre},
-                      "my_players": my_rows, "opp_players": op_rows, "my_exp": my_exp, "opp_exp": op_exp})
-    games.sort(key=lambda g: (g["fmargin"], g["order"]))
-    fin = [g for g in games if g["final"]]
-    return {
-        "username": req.username, "week": week,
-        "summary": {"games": len(games), "wins": sum(g["result"] == "W" for g in games),
-                    "losses": sum(g["result"] == "L" for g in games), "ties": sum(g["result"] == "T" for g in games),
-                    "proj_wins": sum(g["fdiff"] > 0 for g in games), "proj_losses": sum(g["fdiff"] < 0 for g in games),
-                    "in_progress": sum(g["status"] == "live" for g in games),
-                    "not_started": sum(g["status"] == "proj" for g in games),
-                    "within_5": sum(g["fmargin"] < 5 for g in games),
-                    "within_10": sum(g["fmargin"] < 10 for g in games),
-                    "blowouts": sum(g["fmargin"] >= 40 for g in games),
-                    "close_losses": sum(g["result"] == "L" and g["margin"] < 5 for g in fin)},
-        "games": games,
-        "note": "Ordered by final margin: the actual final score for finished games, the projected final for live and "
-                "not-started games (actual points for finished players, live-updated for players in a game, projection for the rest).",
     }
 
 

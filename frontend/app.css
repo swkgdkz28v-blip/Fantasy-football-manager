@@ -364,3 +364,11 @@ table { font-variant-numeric: tabular-nums; }
   .view-body.flow > div { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .sb-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+
+/* Check all (Lineups → Problems to fix): small button on the group heading, spinner on each row while it runs */
+.check-all { font: inherit; font-size: 12px; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--accent4); background: transparent;
+  border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; min-height: 30px; cursor: pointer; }
+.check-all:disabled { color: var(--text3); cursor: default; }
+.row-spin { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid var(--border); border-top-color: var(--accent4); animation: rowspin 0.8s linear infinite; flex: none; }
+@keyframes rowspin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .row-spin { animation-duration: 2.4s; } }

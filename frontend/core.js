@@ -147,7 +147,7 @@ function Pic({ src, name, size = 36, round = true, dark, person }) {
 }
 const PlayerPic = ({ p, size }) => e(Pic, { src: playerImg(p && (p.id || p.player_id)), name: p && p.name, size, person: true });
 // green check for a player whose game is over (his points for the week are final)
-const DoneCheck = ({ size = 14, style }) => e('span', { 'aria-label': 'Game over', title: 'Game over — points are final', style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+const DoneCheck = ({ size = 14, style, label }) => e('span', { 'aria-label': label || 'Game over', title: label || 'Game over — points are final', style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
     width: size, height: size, borderRadius: '50%', background: 'var(--accent)', flex: 'none', ...style } },
   e('svg', { width: size * 0.64, height: size * 0.64, viewBox: '0 0 12 12', 'aria-hidden': true }, e('path', { d: 'M2.2 6.3 4.9 9 9.8 3.4', fill: 'none', stroke: '#fff', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' })));
 // ── CHAMPIONSHIPS: gold crown on leagues you won (this season + past seasons) ─────────────
@@ -422,13 +422,17 @@ function Avatar({ me, username, onClick }) {
     me && me.avatar ? e('img', { src: `https://sleepercdn.com/avatars/thumbs/${me.avatar}`, alt: '' }) : initials);
 }
 
-function FeatureRow({ f, badge, onOpen }) {
+function FeatureRow({ f, badge, onOpen, status }) {
+  const st = status || {};
   return e('button', { className: 'row', onClick: () => onOpen(f) },
     e('div', { className: `row-icon tint-${f.tint || 'blue'}` }, f.icon),
     e('div', { className: 'row-text' },
       e('span', { className: 'row-title' }, f.title),
       f.sub && e('span', { className: 'row-sub' }, f.sub)),
-    badge && badge.n != null && e('span', { className: `row-badge badge-${badge.color || 'gray'}` }, badge.n),
+    st.loading ? e('span', { className: 'row-spin', 'aria-label': 'Checking' })
+      : badge && badge.n != null ? e('span', { className: `row-badge badge-${badge.color || 'gray'}` }, badge.n)
+      : st.error ? e('span', { title: st.error, style: { fontSize: 12, fontWeight: 800, color: 'var(--accent2)' } }, '!')
+      : st.clean ? e(DoneCheck, { size: 20, label: 'All clear — nothing to fix' }) : null,
     e('span', { className: 'row-chev' }, '›'));
 }
 
@@ -716,7 +720,11 @@ function FeatureScreen({ f, week, entry, input, setInput, onRun, onBack, isFav, 
 }
 
 // ── TAB ROOT (grouped list) ───────────────────────────────────────────────────
-function TabRoot({ tab, me, username, week, onWeek, onSettings, onOpen, badgeFor, favorites }) {
+function TabRoot({ tab, me, username, week, onWeek, onSettings, onOpen, badgeFor, favorites, statusFor, onCheckAll }) {
+  useEffect(() => {          // opening the tab runs its check-all groups (results already loaded are reused)
+    if (!onCheckAll || !username || !week) return;
+    tab.groups.filter(g => g.checkAll).forEach(g => onCheckAll(g.features, false));
+  }, [tab.id, username, week]);
   // features can be limited to certain usernames (onlyFor: name => bool); hidden ones don't show anywhere
   const shown = f => !f.onlyFor || f.onlyFor((username || '').trim().toLowerCase());
   const favFeatures = tab.id === 'today' ? favorites.map(id => FF.feature(id)).filter(f => f && shown(f)) : [];
@@ -729,18 +737,25 @@ function TabRoot({ tab, me, username, week, onWeek, onSettings, onOpen, badgeFor
     e('div', { className: 'chips' },
       e('button', { className: 'chip on', onClick: onWeek }, `Week ${week} ▾`),
       me && e('div', { className: 'chip' }, me.display_name)),
-    e(FeatureGroups, { tab, favFeatures, shown, badgeFor, onOpen }),
+    e(FeatureGroups, { tab, favFeatures, shown, badgeFor, onOpen, statusFor, onCheckAll }),
     e('div', { className: 'version' }, `Fantasy Manager ${APP_VERSION}`));
 }
 
-function FeatureGroups({ tab, favFeatures = [], shown, badgeFor, onOpen }) {
+function FeatureGroups({ tab, favFeatures = [], shown, badgeFor, onOpen, statusFor, onCheckAll }) {
+  // groups marked checkAll (Lineups → Problems to fix) run every check together and show each one's status in place
+  const statusOf = (g, f) => { if (!g.checkAll || !statusFor) return null; const x = statusFor(f) || {};
+    return { loading: !!x.loading, error: x.error, clean: !!x.data && !x.loading && !badgeFor(f) }; };
   return e('div', { className: 'tabroot-groups' },
     favFeatures.length > 0 && e('div', null,
       e('div', { className: 'group-label' }, '★ Favorites'),
       e('div', { className: 'group' }, favFeatures.map(f => e(FeatureRow, { key: f.id, f, badge: badgeFor(f), onOpen })))),
     tab.groups.map(g => ({ ...g, features: g.features.filter(shown) })).filter(g => g.features.length).map(g => e('div', { key: g.label },
-      e('div', { className: 'group-label' }, g.label),
-      e('div', { className: 'group' }, g.features.map(f => e(FeatureRow, { key: f.id, f, badge: badgeFor(f), onOpen }))))));
+      g.checkAll && onCheckAll
+        ? e('div', { className: 'group-label', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between' } }, g.label,
+            e('button', { className: 'check-all', onClick: () => onCheckAll(g.features, true),
+              disabled: g.features.some(f => (statusFor(f) || {}).loading) }, g.features.some(f => (statusFor(f) || {}).loading) ? 'Checking…' : '↻ Check all'))
+        : e('div', { className: 'group-label' }, g.label),
+      e('div', { className: 'group' }, g.features.map(f => e(FeatureRow, { key: f.id, f, badge: badgeFor(f), onOpen, status: statusOf(g, f) }))))));
 }
 
 function Welcome({ onSave }) {
@@ -931,7 +946,8 @@ function App() {
   const root = currentTab.id === 'today'
     ? e(TodayHome, { tab: currentTab, me, username, week, favorites, badgeFor, data: dataFor, ensure, onOpenId: openById, onHub: openHub,
         onWeek: () => setSheet('week'), onSettings: () => setSheet('settings'), onOpen: openFeature })
-    : e(TabRoot, { tab: currentTab, me, username, week, favorites, badgeFor,
+    : e(TabRoot, { tab: currentTab, me, username, week, favorites, badgeFor, statusFor: f => results[resultKey(f, week, '')],
+        onCheckAll: (features, force) => features.filter(f => !f.needs).forEach(f => force ? run(f, '') : ensure(f.id)),
         onWeek: () => setSheet('week'), onSettings: () => setSheet('settings'), onOpen: openFeature });
 
   return e('div', { className: 'shell' },

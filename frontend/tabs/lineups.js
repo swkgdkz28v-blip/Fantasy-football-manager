@@ -182,6 +182,41 @@ function UpgradeRecsView({ data }) {
   );
 }
 
+// ── CHECK EVERYTHING (all Problems-to-fix checks at once) ────────────────────
+const PROB_LV = { CRITICAL: ['CRITICAL', 'var(--accent2)', '#fdecec'], HIGH: ['KEY ON', '#c26a00', '#fff3e0'], MEDIUM: ['LOOK', 'var(--accent4)', '#e8f0ff'], INFO: ['INFO', 'var(--text3)', 'var(--surface2)'] };
+function ProblemsView({ data }) {
+  if (!data) return null;
+  const sm = data.summary || {}, rows = data.results || [];
+  const key = rows.filter(r => r.key), look = rows.filter(r => !r.key);
+  const item = (it, i) => { const [lab, col, bg] = PROB_LV[it.level] || PROB_LV.INFO; const f = FF.feature(it.feature);
+    return e('div', { key: i, style: { display: 'flex', gap: 8, alignItems: 'flex-start', padding: '7px 0', borderTop: '1px solid var(--border)' } },
+      e('span', { style: { fontSize: 9, fontWeight: 800, letterSpacing: 0.5, color: col, background: bg, borderRadius: 5, padding: '2px 6px', whiteSpace: 'nowrap', marginTop: 2, minWidth: 54, textAlign: 'center' } }, lab),
+      e('div', { style: { flex: 1, minWidth: 0 } },
+        e('div', { style: { fontSize: 14, fontWeight: 700 } }, it.text),
+        e('div', { style: { fontSize: 11, color: 'var(--text3)' } }, [it.detail, f && `${f.icon} ${f.title}`].filter(Boolean).join(' · ')))); };
+  const card = r => e(Card, { key: r.league, borderColor: r.worst === 'CRITICAL' ? 'var(--accent2)' : r.key ? '#c26a00' : undefined },
+    e('div', { className: 'card-header' },
+      e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+      e('span', { style: { fontSize: 12, fontWeight: 800, color: (PROB_LV[r.worst] || PROB_LV.INFO)[1] } }, `${r.items.length} issue${r.items.length > 1 ? 's' : ''}`)),
+    r.items.map(item));
+  return e('div', null,
+    e('div', { className: 'stat-row' },
+      e(StatTile, { value: sm.key_leagues ?? 0, label: 'Leagues To Key On', color: 'var(--accent2)' }),
+      e(StatTile, { value: sm.critical ?? 0, label: 'Critical', color: 'var(--accent2)' }),
+      e(StatTile, { value: sm.high ?? 0, label: 'Key On', color: '#c26a00' }),
+      e(StatTile, { value: sm.clean ?? 0, label: 'All Clear', color: 'var(--accent)' })),
+    key.length > 0 && e('h2', { className: 'sec-h span-all', style: { gridColumn: '1 / -1' } }, 'Key on these'),
+    key.map(card),
+    !key.length && e(Alert, { type: 'info', title: 'Nothing urgent' }, e('p', null, 'No empty slots, OUT/bye starters or other must-fix problems in any league.')),
+    look.length > 0 && e('h2', { className: 'sec-h span-all', style: { gridColumn: '1 / -1' } }, 'Worth a look'),
+    look.map(card),
+    (data.clean || []).length > 0 && e('details', { className: 'card', style: { borderLeft: '3px solid var(--accent)' } },
+      e('summary', { style: { cursor: 'pointer', fontSize: 13, fontWeight: 700, color: 'var(--text2)' } }, `✓ All clear (${data.clean.length})`),
+      e('div', { style: { marginTop: 6, fontSize: 12, color: 'var(--text3)' } }, data.clean.map(n => e('div', { key: n, style: { padding: '3px 0' } }, n)))),
+    (data.errors || []).length > 0 && e('div', { style: { fontSize: 11, color: 'var(--accent2)', marginTop: 8 } }, `Some checks didn’t finish: ${data.errors.map(x => x.split(':')[0]).join(', ')} — open them on their own.`),
+    data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note));
+}
+
 // ── RESULTS VIEWS ─────────────────────────────────────────────────────────────
 function AlertsView({ data, type }) {
   const D = useDone(`alert-${type}`, data?.week, r => (r.injured || r.questionable || r.on_bye || r.zero_starters || []).map(p => p.id));
@@ -390,6 +425,9 @@ FF.tab({ id: 'lineups', label: 'Lineups', icon: '⚡', groups: [
       badge: d => cnt((d.results || []).filter(r => r.moves && r.moves.length).length, 'orange') },
   ]},
   { label: 'Problems to fix', features: [
+    { id: 'problems-all', title: 'Check Everything', sub: 'Runs every check below at once and shows what to key on', icon: '🧰', tint: 'red',
+      endpoint: '/analysis/problems', view: ProblemsView, body: () => ({ penalties: WxPen.get() }),
+      badge: d => d.summary && (d.summary.critical ? cnt(d.summary.critical, 'red') : d.summary.high ? cnt(d.summary.high, 'orange') : null) },
     { id: 'injured', title: 'OUT / IR / Doubtful', sub: 'Starters who won’t (or likely won’t) play', icon: '🚨', tint: 'red',
       endpoint: '/alerts/injured-starters', view: AlertsView, viewProps: { type: 'injured' }, badge: d => cnt((d.results || []).length, 'red') },
     { id: 'weather', title: 'Weather Watch', sub: 'Bad-weather games and your starters in them', icon: '🌧️', tint: 'blue',

@@ -64,7 +64,8 @@ function TopPlayerLeagues({ p, rows, onHub, onClose, wide }) {
         inFinal(r) && e(InFinalTag),
         e('span', { style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, against ? `${r.opp_name} starts him · ${r.statusText}` : `${x.slot || x.position || ''} · ${r.statusText}`))),
     e('div', { style: { textAlign: 'right' } },
-      e('div', { className: 'sb-score', style: { fontSize: 17, color: against ? 'var(--accent2)' : 'var(--accent)' } }, pts(x)),
+      e('div', { className: 'sb-score', style: { fontSize: 17, color: against ? 'var(--accent2)' : 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 5 } },
+        x.state === 'final' && e(DoneCheck, { size: 14 }), pts(x)),
       e('div', { style: { fontSize: 10, fontWeight: 800, color: r.color } }, r.status === 'FINAL' ? (r.kind === 'w' ? 'WON' : r.kind === 'l' ? 'LOST' : 'TIED') : r.diff > 0 ? 'WINNING' : r.diff < 0 ? 'LOSING' : 'EVEN')));
   const head = (label, n, color) => e('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: 0.6, color, padding: '10px 12px 6px' } }, `${label} · ${n}`);
   return e('div', { className: 'card', style: { margin: wide ? '8px 0 0' : '8px 14px 0', padding: 0, overflow: 'hidden' } },
@@ -273,10 +274,10 @@ function LeagueHub({ row, me, week, data, onBack, onOpenId }) {
   const ptsOf = p => p ? (p.state === 'pre' ? p.proj : p.actual) : null;
   const stOf = p => !p ? '' : p.state === 'final' ? 'Final' : p.state === 'live' ? 'Playing' : `Proj ${fmt1(p.proj)}`;
   const side = (p, right) => p ? e('div', { style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexDirection: right ? 'row-reverse' : 'row', textAlign: right ? 'right' : 'left' } },
-    e(PlayerPic, { p, size: rowPic }),
+    e(PlayerPicDone, { p, size: rowPic, done: p.state === 'final' }),
     e('span', { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' } },
       e('span', { style: { fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, p.name, p.injury_status ? e('span', { style: { fontSize: 10, fontWeight: 800, color: 'var(--accent2)' } }, ` ${p.injury_status}`) : null),
-      e('span', { style: { fontSize: 10, color: p.state === 'live' ? 'var(--accent4)' : 'var(--text3)' } }, stOf(p))),
+      e('span', { style: { fontSize: 10, fontWeight: p.state === 'pre' ? 400 : 700, color: p.state === 'live' ? 'var(--accent4)' : p.state === 'final' ? 'var(--accent)' : 'var(--text3)' } }, stOf(p))),
     e('span', { className: 'sb-score', style: { fontSize: wide ? 18 : 16 } }, fmt1(ptsOf(p)))) : e('span', { style: { fontSize: 12, color: 'var(--accent2)', textAlign: right ? 'right' : 'left' } }, 'Empty');
 
   const bigFs = wide ? 36 : 30, picSz = wide ? 40 : 34, rowPic = wide ? 30 : 26;

@@ -188,13 +188,13 @@ function WeekRecordView({ data }) {
   const seg = (k, label) => e('button', { key: k, onClick: () => setBrk(k), style: { flex: 1, padding: '7px 4px', fontSize: 12, fontWeight: 700, borderRadius: 8,
     border: `1px solid ${brk === k ? 'var(--accent)' : 'var(--border)'}`, background: brk === k ? 'var(--surface2)' : 'transparent', color: brk === k ? 'var(--text)' : 'var(--text3)' } }, label);
   const col = w => w ? 'var(--accent)' : 'var(--accent2)';
-  const STATE = { final: ['✅', 'final', 'var(--text2)'], live: ['🔴', 'live', 'var(--accent4)'], pre: ['⏳', 'to play', 'var(--text3)'] };
+  const STATE = { final: [null, 'final', 'var(--accent)'], live: ['🔴', 'live', 'var(--accent4)'], pre: ['⏳', 'to play', 'var(--text3)'] };
   const sideList = (title, players, total) => e('div', { style: { flex: 1, minWidth: 0 } },
     e('div', { style: { fontSize: 10, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--text3)', marginBottom: 4 } }, `${title} · ${total.toFixed(1)}`),
     (players || []).map((p, i) => {
       const [icon, label, c] = STATE[p.state] || STATE.pre;
       return e('div', { key: i, style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, padding: '4px 0', borderBottom: '1px solid var(--border)' } },
-        e('span', { style: { width: 16 } }, icon),
+        e('span', { style: { width: 16, display: 'inline-flex', justifyContent: 'center' } }, p.state === 'final' ? e(DoneCheck, { size: 14 }) : icon),
         e('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.name),
         e('span', { style: { color: c, whiteSpace: 'nowrap', textAlign: 'right' } },
           p.state === 'final' ? `${p.actual.toFixed(1)}` : p.state === 'live' ? `${p.actual.toFixed(1)} → ${p.used}` : `${p.proj}`));

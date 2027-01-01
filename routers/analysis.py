@@ -681,23 +681,7 @@ async def get_week_record(req: WeekRequest):
         if not opp_matchup:
             continue
         # which kind of game: regular season, playoff (winners bracket) or consolation (anything else in the playoff weeks)
-        lst = league.get("settings") or {}
-        pws = int(lst.get("playoff_week_start") or 0)
-        bracket = "regular"
-        in_final = False
-        if pws and week >= pws:
-            rtype = int(lst.get("playoff_round_type") or 0)
-            rnd = (week - pws) // 2 + 1 if rtype == 2 else week - pws + 1
-            wb = _bracket_fill(await get_bracket(league["league_id"], "winners"))
-            mine = my_roster["roster_id"]
-            rounds_w = max((m.get("r") or 0) for m in wb) if wb else 0
-            # Sleeper fills a round's teams only after processing the round before, so follow the bracket links too
-            R = _bracket_resolver(wb)
-            my_game = next((m for m in wb or [] if m.get("r") == min(rnd, rounds_w)
-                            and (mine in (m.get("t1"), m.get("t2")) or mine in R["teams"](m))), None)
-            bracket = "playoff" if my_game else "consolation"
-            # the championship game (Sleeper marks it p=1); the 3rd-place game in the same round doesn't count
-            in_final = bool(my_game and my_game.get("p") == 1)
+        bracket, in_final = await _playoff_game(league, my_roster["roster_id"], week)
 
         user_lookup = {u["user_id"]: u for u in league_users}
         roster_lookup = {r["roster_id"]: r for r in rosters}
@@ -1003,6 +987,24 @@ def _season_line_calc(weekly, ss):
     sd = (sum((x - avg) ** 2 for x in pts) / (gp - 1)) ** 0.5 if gp >= 2 else None
     return round(avg, 1), (round(sd, 1) if sd is not None else None), gp, pts
 
+async def _playoff_game(league: dict, roster_id, week: int):
+    """(bracket, in_title_game) for this roster this week: bracket is 'regular', 'playoff' (winners bracket) or
+    'consolation'; in_title_game is True for the championship game (Sleeper marks it p=1), not the 3rd-place game.
+    Follows the bracket links too, since Sleeper fills a round's teams only after processing the round before."""
+    lst = league.get("settings") or {}
+    pws = int(lst.get("playoff_week_start") or 0)
+    if not pws or week < pws:
+        return "regular", False
+    rtype = int(lst.get("playoff_round_type") or 0)
+    rnd = (week - pws) // 2 + 1 if rtype == 2 else week - pws + 1
+    wb = _bracket_fill(await get_bracket(league["league_id"], "winners"))
+    rounds_w = max((m.get("r") or 0) for m in wb) if wb else 0
+    R = _bracket_resolver(wb)
+    g = next((m for m in wb or [] if m.get("r") == min(rnd, rounds_w)
+              and (roster_id in (m.get("t1"), m.get("t2")) or roster_id in R["teams"](m))), None)
+    return ("playoff" if g else "consolation"), bool(g and g.get("p") == 1)
+
+
 @router.post("/analysis/optimal-lineup")
 async def get_optimal_lineup(req: UserRequest):
     user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
@@ -1100,11 +1102,12 @@ async def get_optimal_lineup(req: UserRequest):
         fa_upgrades.sort(key=lambda x: -x["gain"])
         fa_gain = round(sum(x["gain"] for x in fa_upgrades), 1)
 
+        _br, in_final = await _playoff_game(league, my_roster["roster_id"], week)
         if (gain < 0.5 or not moves) and not fa_upgrades:
-            optimal_leagues.append({"league_id": league["league_id"], "league": league["name"], "team": my_team_name, "pts": current_pts})
+            optimal_leagues.append({"league_id": league["league_id"], "league": league["name"], "team": my_team_name, "pts": current_pts, "title_game": in_final})
         else:
             results.append({"league_id": league["league_id"], "avatar": league.get("avatar"),
-                "league": league["name"], "team": my_team_name,
+                "league": league["name"], "team": my_team_name, "title_game": in_final,
                 "optimal_pts": optimal_pts, "current_pts": current_pts, "gain": gain,
                 "lineup": [{"slot": s["slot"], "player": s["optimal"], "locked": s["locked"]} for s in lineup],
                 "moves": moves, "swaps": swaps, "bench": bench,

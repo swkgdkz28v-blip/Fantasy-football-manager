@@ -203,12 +203,13 @@ const InFinalTag = ({ style }) => e('span', { style: { fontSize: 10, fontWeight:
   borderRadius: 6, padding: '1px 6px', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 3, ...style } }, e(Crown, { size: 11 }), 'IN FINAL');
 // next to a league name: crown for this season's champion · IN FINAL tag while in the title game
 function TitleMark({ r, size = 16, lead }) {
-  const T = useTitles(), t = T.of(r);
-  if (!t) return null;
-  if (!(t.champion || (!lead && t.live === 'final'))) return null;
-  return e('span', { title: titleTip(t), style: { display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle', ...(lead ? { marginRight: 5 } : { marginLeft: 6 }) } },
+  const T = useTitles(), t = T.of(r) || { champion: false, titles: [] };
+  // in the title game: known from this screen's own data (title_game) or from the crown check
+  const live = t.live === 'final' || !!(r && typeof r === 'object' && r.title_game);
+  if (!(t.champion || (!lead && live))) return null;
+  return e('span', { title: titleTip({ ...t, live: live ? 'final' : t.live }), style: { display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle', ...(lead ? { marginRight: 5 } : { marginLeft: 6 }) } },
     t.champion && e(Crown, { size }),
-    t.live === 'final' && !lead && e(InFinalTag, { style: { marginLeft: 2 } }));
+    live && !lead && e(InFinalTag, { style: { marginLeft: 2 } }));
 }
 // league avatar; this season's champion gets the crown on top and a gold ring, a league in its final gets a gold ring
 function LeaguePic({ avatar, name, size, lid }) {

@@ -31,7 +31,7 @@ function FixRow({ r, idx, selected, onClick }) {
     firstStart ? e(PlayerPic, { p: firstStart.player, size: 36 }) : e(LeaguePic, { avatar: r.avatar, name: r.league, lid: r.league_id, size: 36 }),
     e('span', { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 } },
       e('span', { style: { fontSize: 14, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, e(TitleMark, { r, lead: true }), r.league),
-      e('span', { style: { fontSize: 12, color: 'var(--text3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, moveLine(r))),
+      e('span', { style: { fontSize: 12, color: 'var(--text3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, r.title_game && e(InFinalTag, { style: { marginRight: 5 } }), moveLine(r))),
     gain && e('span', { style: { fontFamily: 'Bebas Neue', fontSize: 20, color: r.lineup_only ? 'var(--accent4)' : 'var(--accent)', background: r.lineup_only ? '#e6efff' : '#e3f6ee', borderRadius: 8, padding: '1px 8px' } }, gain));
 }
 function OptimalLineupView({ data }) {
@@ -39,7 +39,20 @@ function OptimalLineupView({ data }) {
   const wide = useWide();
   const [openSet, setOpenSet] = useState(() => new Set());
   const [sel, setSel] = useState(null);
+  const [finalsOnly, setFinalsOnly] = useState(() => store.get('opt.finals', false));   // only leagues where you're in the title game
   if (!data) return null;
+  const finalsN = (data.results || []).filter(r => r.title_game).length + (data.optimal_leagues || []).filter(r => r.title_game).length;
+  const onlyF = finalsOnly && finalsN > 0;
+  if (onlyF) {
+    const res = (data.results || []).filter(r => r.title_game);
+    data = { ...data, results: res, optimal_leagues: (data.optimal_leagues || []).filter(r => r.title_game),
+             summary: { ...data.summary, need_lineup_changes: res.filter(r => !r.lineup_only).length, have_fa_upgrades: res.filter(r => (r.fa_upgrades || []).length).length } };
+  }
+  const setF = v => { setFinalsOnly(v); store.set('opt.finals', v); setOpenSet(new Set()); setSel(null); };
+  const finalsBar = finalsN > 0 && e('div', { className: 'span-all', style: { display: 'flex', gap: 6, margin: '0 0 8px' } },
+    e('button', { className: `pill${!onlyF ? ' on' : ''}`, 'aria-pressed': !onlyF, onClick: () => setF(false) }, 'All leagues'),
+    e('button', { className: `pill${onlyF ? ' on' : ''}`, 'aria-pressed': onlyF, onClick: () => setF(true), style: { display: 'inline-flex', alignItems: 'center', gap: 4 } },
+      e(Crown, { size: 13 }), `In finals ${finalsN}`));
   const total = (data.results?.length || 0) + (data.optimal_leagues?.length || 0);
   const keyOf = r => r.league_id || r.league;
   const visible = (data.results || []).filter(r => D.show(r) && !D.collapsed(r));
@@ -53,7 +66,9 @@ function OptimalLineupView({ data }) {
       e(StatTile, { value: data.summary?.need_lineup_changes ?? (data.results?.length || 0), label: 'Lineup Changes', color: 'var(--accent3)' }),
       e(StatTile, { value: data.summary?.have_fa_upgrades ?? 0, label: 'FA Upgrades', color: 'var(--accent4)' })
     ),
+    finalsBar,
     e(DoneBar, { D, rows: data.results || [] }),
+    onlyF && !(data.results || []).length && e('div', { className: 'empty' }, `Your ${finalsN === 1 ? 'final is' : `${finalsN} finals are`} already set — nothing to change.`),
     wide && (data.results || []).length > 0 ? e('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 380px) minmax(0, 1fr)', gap: 16, alignItems: 'start' } },
       e('div', { className: 'sb-list', style: { margin: 0 } },
         (data.results || []).map((r, idx) => !D.show(r) ? null : D.collapsed(r) ? e('div', { key: keyOf(r), style: { padding: '6px 8px 0' } }, doneCard(r, idx, data.results.length, D))

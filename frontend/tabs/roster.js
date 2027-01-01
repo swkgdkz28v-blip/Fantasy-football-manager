@@ -417,6 +417,59 @@ function RecentDropsView({ data }) {
     data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note));
 }
 
+// ── BENCH VS FA VIEW ─────────────────────────────────────────────────────────
+// Bench spots a free agent would fill better — judged on rank (ADP stand-in), production, youth and trending, not just this week
+function BenchVsFaView({ data }) {
+  const C = useClaims();
+  if (!data) return null;
+  const sm = data.summary || {}, rows = data.results || [];
+  const active = rows.filter(r => r.suggestions.length || r.ir_moves.length), quiet = rows.filter(r => !active.includes(r));
+  const meta = x => [x.team, x.age ? `${x.age}y` : null, x.rank ? `rank #${x.rank}` : null, x.injury_status].filter(Boolean).join(' · ');
+  const nums = x => [x.avg > 0 ? `${x.avg} avg` : null, x.proj > 0 ? `${x.proj} proj` : null].filter(Boolean).join(' · ');
+  const flagChips = x => x.flags.length > 0 && e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 3 } },
+    x.flags.map(f => { const [ic, lab, col] = DROP_FLAGS[f] || ['', f, 'var(--text3)'];
+      return e('span', { key: f, style: { fontSize: 10, fontWeight: 800, color: col, border: `1px solid ${col}`, borderRadius: 6, padding: '1px 6px' } }, `${ic} ${lab}${f === 'trending' ? ` ${x.trending}` : ''}`); }));
+  const side = (x, label, color) => e('div', { style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 } },
+    e('span', { style: { fontSize: 10, fontWeight: 800, letterSpacing: 0.5, color, minWidth: 34 } }, label),
+    e(PlayerPic, { p: x, size: 34 }),
+    e('div', { style: { flex: 1, minWidth: 0 } },
+      e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, e(PosBadge, { pos: x.position }), ' ', x.name),
+      e('div', { style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, [meta(x), nums(x)].filter(Boolean).join(' · ')),
+      label === 'ADD' && flagChips(x)),
+    e('div', { style: { textAlign: 'right' } },
+      e('div', { className: 'sb-score', style: { fontSize: 18, color } }, Math.round(x.score)),
+      e('div', { style: { fontSize: 9, color: 'var(--text3)', fontWeight: 700 } }, 'SCORE')));
+  const sugg = (r, g) => { const on = C.has(r.league_id, g.add.id);
+    return e('div', { key: g.add.id, style: { padding: '10px 0', borderTop: '1px solid var(--border)', display: 'grid', gap: 6 } },
+      side(g.add, 'ADD', 'var(--accent)'),
+      side(g.drop, 'DROP', 'var(--accent2)'),
+      e('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+        e('span', { style: { flex: 1, fontSize: 12, fontWeight: 800, color: 'var(--accent)' } }, `+${Math.round(g.edge)} better asset`),
+        e('button', { onClick: () => C.toggle(r.league_id, g.add.id), style: { padding: '6px 10px', fontSize: 12, fontWeight: 800, borderRadius: 8, whiteSpace: 'nowrap',
+          border: `1px solid ${on ? 'var(--accent)' : 'var(--border)'}`, background: on ? 'rgba(0,229,160,0.12)' : 'transparent', color: on ? 'var(--accent)' : 'var(--text2)' } },
+          on ? '✓ Claimed' : '+ Claim'))); };
+  const card = r => e(Card, { key: r.league_id },
+    e('div', { className: 'card-header' },
+      e('div', { style: { minWidth: 0 } }, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
+      r.suggestions.length > 0 && e('span', { style: { fontSize: 12, fontWeight: 800, color: 'var(--accent)' } }, `${r.suggestions.length} upgrade${r.suggestions.length > 1 ? 's' : ''}`)),
+    r.suggestions.map(g => sugg(r, g)),
+    r.ir_moves.length > 0 && e('div', { style: { borderTop: '1px solid var(--border)', paddingTop: 8, marginTop: 4 } },
+      e('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: 0.5, color: 'var(--accent3)', marginBottom: 4 } }, `🏥 MOVE TO IR${r.ir_open ? '' : ' (no open IR slot)'}`),
+      r.ir_moves.map(x => e('div', { key: x.id, style: { fontSize: 13, padding: '2px 0' } }, e(PosBadge, { pos: x.position }), ' ', x.name, e('span', { style: { color: 'var(--text3)', fontSize: 11 } }, ` · ${x.injury_status}`)))));
+  return e('div', null,
+    e('div', { className: 'stat-row' },
+      e(StatTile, { value: sm.upgrades ?? 0, label: 'Bench Upgrades', color: 'var(--accent)' }),
+      e(StatTile, { value: sm.with_upgrades ?? 0, label: 'Leagues', color: 'var(--accent4)' }),
+      e(StatTile, { value: sm.ir_moves ?? 0, label: 'Move To IR', color: 'var(--accent3)' }),
+      e(StatTile, { value: sm.leagues ?? 0, label: 'Checked', color: 'var(--text)' })),
+    active.map(card),
+    !active.length && e(Alert, { type: 'info' }, e('p', null, 'Your benches look good — no free agent is a clearly better asset right now.')),
+    quiet.length > 0 && e('details', { className: 'card', style: { borderLeft: '3px solid var(--border)' } },
+      e('summary', { style: { cursor: 'pointer', fontSize: 13, fontWeight: 700, color: 'var(--text2)' } }, `Bench already solid (${quiet.length})`),
+      e('div', { style: { marginTop: 6, fontSize: 12, color: 'var(--text3)' } }, quiet.map(r => e('div', { key: r.league_id, style: { padding: '3px 0' } }, r.league)))),
+    data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note));
+}
+
 // ── ROSTER TAB LIST ──────────────────────────────────────────────────────
 FF.tab({ id: 'roster', label: 'Roster', icon: '🧩', groups: [
   { label: 'Roster health', features: [
@@ -428,6 +481,8 @@ FF.tab({ id: 'roster', label: 'Roster', icon: '🧩', groups: [
       endpoint: '/analysis/position-needs', view: PositionNeedsView },
     { id: 'waivers', title: 'Waivers', sub: 'Next run, top available, claim results', icon: '🧲', tint: 'purple',
       endpoint: '/analysis/waivers', view: WaiversView, badge: d => d.summary && cnt(d.summary.with_upgrades, 'orange') },
+    { id: 'bench-vs-fa', title: 'Bench vs FA', sub: 'Free agents who are better assets than your bench: rank, youth, trending', icon: '🔄', tint: 'purple',
+      endpoint: '/analysis/bench-vs-fa', view: BenchVsFaView, badge: d => d.summary && d.summary.upgrades ? { n: d.summary.upgrades, color: 'green' } : null },
     { id: 'recent-drops', title: 'Recent Drops', sub: 'Players other teams cut this week, flagged', icon: '📉', tint: 'orange',
       endpoint: '/analysis/recent-drops', view: RecentDropsView, badge: d => d.summary && cnt(d.summary.notable, 'orange') },
     { id: 'bye-planner', title: 'Bye Planner', sub: 'Weeks you can’t field a lineup', icon: '🗓️', tint: 'green',

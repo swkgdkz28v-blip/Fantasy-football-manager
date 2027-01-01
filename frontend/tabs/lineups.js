@@ -182,114 +182,6 @@ function UpgradeRecsView({ data }) {
   );
 }
 
-// ── STARTER UPGRADES VIEW ─────────────────────────────────────────────────────
-function StarterUpgradesView({ data }) {
-  if (!data?.results?.length) return e(Alert, { type: 'info' }, e('p', null, 'No data found.'));
-  const needsWork = data.results.filter(r => r.upgrades?.length > 0);
-  const optimal = data.results.filter(r => r.optimal);
-
-  return e('div', null,
-    e('div', { className: 'stat-row' },
-      e(StatTile, { value: needsWork.length, label: 'Need Changes', color: 'var(--accent3)' }),
-      e(StatTile, { value: optimal.length, label: 'Optimal', color: 'var(--accent)' })
-    ),
-    needsWork.map(r => e(Card, { key: r.league, borderColor: 'var(--accent3)' },
-      e('div', { className: 'card-header' },
-        e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
-        e('div', { style: { display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' } },
-          e(Tag, { color: 'orange' }, `${r.upgrades.length} slot${r.upgrades.length > 1 ? 's' : ''} to upgrade`),
-          r.upgrades.some(u => u.zero_projection) && e(Tag, { color: 'red' }, `0️⃣ ${r.upgrades.filter(u => u.zero_projection).length} zero-pt`),
-          r.locked_count > 0 && e(Tag, { color: 'gray' }, `🔒 ${r.locked_count} played`)
-        )
-      ),
-      e(MovesList, { moves: r.moves, ptsKey: 'pts', title: '🔄 Roster Moves (no pickups needed)' }),
-      r.upgrades.some(u => u.fa_upgrades?.length || u.zero_projection) && e('div', { style: { fontSize: 10, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--accent4)', marginBottom: 6 } }, '🏷 Slot-By-Slot · Free Agent Options'),
-      r.upgrades.map((u, i) => e('div', { key: i, style: { marginBottom: 14 } },
-        e('div', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 10, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--text3)', marginBottom: 6, flexWrap: 'wrap' } },
-          e('span', null, `${u.slot} · Currently: ${u.current_starter ? `${u.current_starter.name} (${u.current_starter.pts} pts)` : 'EMPTY'}`),
-          u.zero_projection && e(Tag, { color: 'red' }, '0 PTS PROJECTED')
-        ),
-        u.bench_upgrades.map(p => e('div', { key: p.id, style: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', background: 'rgba(0,229,160,0.06)', border: '1px solid rgba(0,229,160,0.3)', borderRadius: 8, marginBottom: 4 } },
-          e(PosBadge, { pos: p.position }),
-          e('div', { style: { flex: 1 } },
-            e('div', { style: { fontSize: 12, fontWeight: 700 } }, p.name),
-            e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `${p.team} · Already on your roster`)
-          ),
-          e('div', { style: { textAlign: 'right' } },
-            e('div', { style: { fontSize: 13, fontWeight: 700, color: 'var(--accent)' } }, p.pts),
-            e('div', { style: { fontSize: 10, color: 'var(--accent)' } }, `+${(p.pts - (u.current_starter?.pts || 0)).toFixed(1)}`)
-          )
-        )),
-        u.fa_upgrades.map(p => e('div', { key: p.id, style: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', background: 'rgba(92,158,255,0.06)', border: '1px solid rgba(92,158,255,0.3)', borderRadius: 8, marginBottom: 4 } },
-          e(PosBadge, { pos: p.position }),
-          e('div', { style: { flex: 1 } },
-            e('div', { style: { fontSize: 12, fontWeight: 700 } }, p.name),
-            e('div', { style: { fontSize: 10, color: 'var(--text3)' } }, `${p.team} · Free Agent`)
-          ),
-          e('div', { style: { textAlign: 'right' } },
-            e('div', { style: { fontSize: 13, fontWeight: 700, color: 'var(--accent4)' } }, p.pts),
-            e('div', { style: { fontSize: 10, color: 'var(--accent4)' } }, `+${(p.pts - (u.current_starter?.pts || 0)).toFixed(1)}`)
-          )
-        ))
-      ))
-    )),
-    optimal.length > 0 && e(Card, { borderColor: 'var(--accent)' },
-      e('div', { style: { fontSize: 11, color: 'var(--accent)', marginBottom: 8, fontWeight: 700 } }, `✅ Optimal Lineups (${optimal.length})`),
-      optimal.map(l => e('div', { key: l.league, style: { fontSize: 12, padding: '4px 0', borderBottom: '1px solid var(--border)' } }, l.league))
-    )
-  );
-}
-
-// ── BENCH VS FA VIEW ──────────────────────────────────────────────────────────
-function BenchVsFaView({ data }) {
-  if (!data?.results?.length) return e(Alert, { type: 'info' }, e('p', null, 'No data found.'));
-  const hasWork = data.results.filter(r => r.drops?.length || r.ir_moves?.length);
-  const fine = data.results.filter(r => r.optimal);
-  const sm = data.summary || {};
-  const STATUS = { bye: ['BYE', 'orange'], injured: ['OUT', 'red'] };
-  const side = (label, color, p, line) => e('div', null,
-    e('div', { style: { fontSize: 10, color, fontWeight: 800, marginBottom: 4 } }, label),
-    e('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
-      e(PosBadge, { pos: p.position }),
-      e('div', { style: { minWidth: 0 } },
-        e('div', { style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.name),
-        e('div', { style: { fontSize: 11, color: 'var(--text3)' } }, line))));
-  return e('div', null,
-    e('div', { className: 'stat-row' },
-      e(StatTile, { value: sm.with_drops ?? hasWork.length, label: 'Leagues w/ Drops', color: 'var(--accent3)' }),
-      e(StatTile, { value: sm.drops ?? 0, label: 'Drops', color: 'var(--accent2)' }),
-      e(StatTile, { value: sm.ir_moves ?? 0, label: 'Move To IR', color: 'var(--accent4)' }),
-      e(StatTile, { value: fine.length, label: 'Roster Fine', color: 'var(--accent)' })),
-    hasWork.map(r => e(Card, { key: r.league, borderColor: r.drops.length ? 'var(--accent2)' : 'var(--accent4)' },
-      e('div', { className: 'card-header' },
-        e('div', null, e('div', { className: 'card-title' }, r.league, e(TitleMark, { r: r })), r.team && e('div', { className: 'card-subtitle' }, r.team)),
-        e('div', { style: { display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' } },
-          r.drops.length > 0 && e(Tag, { color: 'red' }, `${r.drops.length} drop${r.drops.length > 1 ? 's' : ''}`),
-          r.ir_moves.length > 0 && e(Tag, { color: 'blue' }, `${r.ir_moves.length} to IR`))),
-      r.drops.map((d, i) => e('div', { key: i, className: 'swap-card', style: { marginBottom: 6 } },
-        side('✂ DROP', 'var(--accent2)', d.drop,
-          d.drop.status === 'active' ? `${d.drop.team} · ${d.drop.pts} pts` : `${d.drop.team} · ${STATUS[d.drop.status][0]} · avg ${d.drop.avg}`),
-        e('div', { style: { textAlign: 'center' } },
-          e('div', { style: { fontSize: 13, fontWeight: 800, color: 'var(--accent)' } }, `+${d.gain}`),
-          e('div', { style: { fontSize: 9, color: 'var(--text3)' } }, d.drop.basis === 'season avg' ? 'vs avg' : 'gain')),
-        side('➕ ADD', 'var(--accent)', d.add, `${d.add.team} · ${d.add.pts} pts`))),
-      r.ir_moves.length > 0 && e('div', { style: { marginTop: 6 } },
-        e('div', { style: { fontSize: 11, fontWeight: 800, color: 'var(--accent4)', marginBottom: 4 } },
-          `🏥 Move to IR instead of dropping${r.ir_open ? ` · ${r.ir_open} IR slot${r.ir_open > 1 ? 's' : ''} open` : ' · IR is full'}`),
-        r.ir_moves.map(p => e('div', { key: p.id, className: 'player-row' },
-          e(PosBadge, { pos: p.position }),
-          e('span', { className: 'player-name' }, p.name),
-          e('span', { className: 'player-team' }, p.team),
-          e(Tag, { color: 'red' }, (p.injury_status || '').toUpperCase()),
-          e('span', { className: 'player-pts' }, `avg ${p.avg}`))))
-    )),
-    fine.length > 0 && e(Card, { borderColor: 'var(--accent)' },
-      e('div', { style: { fontSize: 11, color: 'var(--accent)', marginBottom: 8, fontWeight: 700 } }, `✅ Roster Fine (${fine.length})`),
-      fine.map(l => e('div', { key: l.league, style: { fontSize: 13, padding: '5px 0', borderBottom: '1px solid var(--border)' } }, l.league))),
-    data.note && e('div', { style: { fontSize: 10, color: 'var(--text3)', marginTop: 8 } }, data.note)
-  );
-}
-
 // ── RESULTS VIEWS ─────────────────────────────────────────────────────────────
 function AlertsView({ data, type }) {
   const D = useDone(`alert-${type}`, data?.week, r => (r.injured || r.questionable || r.on_bye || r.zero_starters || []).map(p => p.id));
@@ -496,10 +388,6 @@ FF.tab({ id: 'lineups', label: 'Lineups', icon: '⚡', groups: [
     { id: 'upgrade', title: 'Upgrade Recs', sub: 'Ranked on floor (projection vs average)', icon: '🔼', tint: 'blue',
       endpoint: '/analysis/upgrade-recommendations', view: UpgradeRecsView,
       badge: d => cnt((d.results || []).filter(r => r.moves && r.moves.length).length, 'orange') },
-    { id: 'starter-upgrades', title: 'Starter Upgrades', sub: 'Slot by slot: bench and free agents', icon: '⬆️', tint: 'blue',
-      endpoint: '/analysis/starter-upgrades', view: StarterUpgradesView },
-    { id: 'bench-vs-fa', title: 'Bench vs FA', sub: 'Free agents better than your bench', icon: '🔄', tint: 'purple',
-      endpoint: '/analysis/bench-vs-fa', view: BenchVsFaView },
   ]},
   { label: 'Problems to fix', features: [
     { id: 'injured', title: 'OUT / IR / Doubtful', sub: 'Starters who won’t (or likely won’t) play', icon: '🚨', tint: 'red',

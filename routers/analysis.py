@@ -2230,209 +2230,147 @@ async def get_live_draft(req: UserRequest):
 
     return {"results": results}
 
-# ── STARTER UPGRADES ──────────────────────────────────────────────────────────
-
-@router.post("/analysis/starter-upgrades")
-async def get_starter_upgrades(req: UserRequest):
-    user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
-    user_id = user["user_id"]
-    week = req.week or current_week
-    MIN_GAIN = 1.5
-    RELEVANT = ALL_POS_SET
-
-    proj_array, stats_array = await asyncio.gather(get_projections(season, week), get_stats(season, week))
-    stats_map = build_stats_map(stats_array)
-    has_played = lambda pid: stats_map.get(str(pid), {}).get("gp", 0) >= 1
-
-    results = []
-    for league in leagues:
-        ss = league.get("scoring_settings") or {}
-        proj_map = build_proj_map(proj_array, ss)
-        starter_slots = [s for s in league.get("roster_positions", []) if s not in ("BN", "IR", "TAXI")]
-
-        rosters, league_users, matchups = await asyncio.gather(
-            get_rosters(league["league_id"]), get_league_users(league["league_id"]), get_matchups(league["league_id"], week)
-        )
-        my_roster = next((r for r in rosters if r["owner_id"] == user_id), None)
-        if not my_roster:
-            continue
-        my_user = next((u for u in league_users if u["user_id"] == user_id), None)
-        my_team_name = (my_user or {}).get("metadata", {}).get("team_name") or user.get("display_name", "")
-
-        my_matchup = next((m for m in matchups if m["roster_id"] == my_roster["roster_id"]), None)
-        starters_ordered = [str(s) for s in ((my_matchup or my_roster).get("starters") or [])]
-        starter_set = set(starters_ordered)
-        taxi_ids = set(str(t) for t in (my_roster.get("taxi") or []))
-        rostered = {str(pid) for r in rosters for pid in (r.get("players") or [])}
-
-        def enrich(pid, is_fa=False):
-            p = players_db.get(str(pid))
-            if not p or p.get("position") not in RELEVANT:
-                return None
-            return {"id": str(pid), "name": player_name(p), "position": p["position"], "team": p.get("team", "FA"),
-                    "pts": proj_map.get(str(pid), 0), "injury_status": p.get("injury_status"), "is_fa": is_fa}
-
-        # Unplayed bench players only (played bench can't be started)
-        bench = [e for pid in (my_roster.get("players") or [])
-                 if str(pid) not in starter_set and str(pid) not in taxi_ids and not has_played(pid)
-                 if (e := enrich(pid))]
-
-        # Unplayed FAs with a meaningful projection
-        fas = sorted(
-            [e for pid, p in players_db.items()
-             if pid not in rostered and p.get("position") in RELEVANT and p.get("position") in league_positions(league)
-             and proj_map.get(pid, 0) >= 3 and not has_played(pid)
-             if (e := enrich(pid, is_fa=True))],
-            key=lambda x: -x["pts"]
-        )[:150]
-
-        # Roster pool = current starters + unplayed bench (played starters lock inside compute_lineup)
-        roster_pool = [e for pid in starters_ordered if pid and pid != "0" if (e := enrich(pid))] + bench
-        lineup = compute_lineup(starter_slots, starters_ordered, roster_pool, has_played, key="pts")
-        moves, _ = lineup_moves(lineup)
-        locked = sum(1 for x in lineup if x["locked"])
-
-        moved_ids = {m["player"]["id"] for m in moves if m["type"] == "move"}
-        upgrades = []
-        for x in lineup:
-            if x["locked"]:
-                continue
-            cur, opt = x["current"], x["optimal"]
-            elig = SLOT_ELIGIBILITY.get(x["slot"], [x["slot"]])
-            base_pts = max((cur or {}).get("pts", 0), (opt or {}).get("pts", 0))
-            floor = base_pts + MIN_GAIN
-            roster_up = [opt] if opt and (cur is None or opt["id"] != cur["id"]) else []
-            # An independent bench<->starter swap must clear MIN_GAIN; coupled slot moves always show
-            if roster_up and cur and opt["id"] not in moved_ids and cur["id"] not in moved_ids \
-                    and (opt["pts"] - cur["pts"]) < MIN_GAIN:
-                roster_up = []
-                base_pts = cur["pts"]; floor = base_pts + MIN_GAIN
-            fa_ups = [f for f in fas if eligible_for(f, x["slot"]) and f["pts"] > floor][:2]
-            zero_proj = cur is not None and (cur.get("pts") or 0) <= 0
-            if roster_up or fa_ups or (zero_proj and cur):
-                upgrades.append({
-                    "slot": x["slot"], "current_starter": cur, "zero_projection": zero_proj,
-                    "bench_upgrades": roster_up, "fa_upgrades": fa_ups,
-                })
-
-        results.append({
-            "league": league["name"], "team": my_team_name, "upgrades": upgrades, "moves": moves,
-            "starter_count": len(starters_ordered), "locked_count": locked, "optimal": len(upgrades) == 0,
-        })
-
-    results.sort(key=lambda r: -len(r["upgrades"]))
-    return {"week": week, "results": results}
-
 # ── BENCH VS FA ───────────────────────────────────────────────────────────────
+
+# Dynasty asset score used by Bench vs FA: not just this week — Sleeper's rank (an ADP stand-in), production in
+# this league's scoring (season average or this week's projection, whichever is higher), youth, and trending adds.
+BVF_OLD_AT = {"RB": 28, "WR": 30, "TE": 30, "QB": 34}
+
+
+def _asset_score(pos, rank, age, avg, proj, trend):
+    bar = 20.0 if pos == "QB" else 14.0
+    prod = max(avg or 0.0, proj or 0.0)
+    s_rank = max(0.0, 100.0 - (rank or 9999) / 4.0)          # Sleeper rank 1 → 100, rank 400+ → 0
+    s_prod = min(100.0, prod / bar * 70.0)                    # a "real starter" line (14 pts, 20 for QBs) → 70
+    youth = 0.0
+    if age:
+        youth = 15.0 if age <= 22 else 10.0 if age <= 24 else 4.0 if age <= 26 else 0.0
+        old = BVF_OLD_AT.get(pos, 31)
+        if age >= old:
+            youth -= 15.0 + 5.0 * (age - old)
+    s_trend = min(15.0, (trend or 0) / 150.0)                 # 2,250+ adds in a day → the full 15
+    return round(max(0.0, 0.45 * s_rank + 0.40 * s_prod + youth + s_trend), 1)
+
 
 @router.post("/analysis/bench-vs-fa")
 async def get_bench_vs_fa(req: UserRequest):
-    """Bench players a free agent clearly beats. IR-slot and taxi players are ignored. A bench player who is on bye
-    or injured is judged on his season average per game (not this week's 0), and an injured player who can go on
-    IR is suggested for IR instead of being dropped. Free agents on bye or OUT/IR are not suggested."""
+    """Bench spots a free agent would fill better, judged like a dynasty manager would: Sleeper rank (ADP stand-in),
+    production in this league's scoring (season average or this week's projection), youth and trending adds — not
+    just this week's projection. IR-slot and taxi players are left alone; injured bench players the league allows on
+    IR are suggested for IR instead of a drop. Kickers and defenses are only swapped for the same position."""
     user, nfl_state, season, current_week, leagues, players_db = await get_user_context(req.username)
     user_id = user["user_id"]
     week = req.week or current_week
     weeks_completed = max(0, min(week - 1, current_week - 1))
-    MIN_GAIN = 2.0
-    OUT = ("OUT", "IR", "PUP", "SUS", "NA", "DOUBTFUL")
+    MIN_EDGE, PER_LEAGUE, POOL_RANK = 12.0, 3, 400
+    LONG_OUT = ("IR", "PUP", "SUS", "NA")
+    YOUNG, RANK_STAR, PTS_STAR, PTS_STAR_QB = 24, 75, 14.0, 20.0
 
-    proj_array, byes, weekly_by_player = await asyncio.gather(
-        get_projections(season, week), bye_teams_for(season, week), _weekly_stats_by_player(season, weeks_completed))
-    results = []
+    proj_array, weekly_by_player, trending_add = await asyncio.gather(
+        get_projections(season, week), _weekly_stats_by_player(season, weeks_completed), get_trending("add", 24, 100))
+    trend = {str(t.get("player_id")): t.get("count", 0) for t in trending_add}
+    # free-agent pool (same for every league): on an NFL team, inside Sleeper's top POOL_RANK or trending, not out long-term
+    pool = [pid for pid, p in players_db.items()
+            if p.get("team") and p.get("position") in ALL_POS_SET and (p.get("injury_status") or "").upper() not in LONG_OUT
+            and ((p.get("search_rank") or 9999999) <= POOL_RANK or trend.get(pid, 0) > 0)]
 
-    for league in leagues:
+    async def one(order, league):
+        lid = league["league_id"]
         ss = league.get("scoring_settings") or {}
         proj_map = build_proj_map(proj_array, ss)
         lg_pos = league_positions(league)
-
-        rosters, league_users, matchups = await asyncio.gather(
-            get_rosters(league["league_id"]), get_league_users(league["league_id"]), get_matchups(league["league_id"], week))
-        my_roster = next((r for r in rosters if r["owner_id"] == user_id), None)
-        if not my_roster:
-            continue
-        my_team_name = _team_name(my_roster, league_users, user.get("display_name", ""))
-
-        my_matchup = next((m for m in matchups if m["roster_id"] == my_roster["roster_id"]), None)
-        starter_ids = {str(pid) for pid in ((my_matchup or my_roster).get("starters") or [])}
-        taxi_ids = {str(pid) for pid in (my_roster.get("taxi") or [])}
-        ir_ids = {str(pid) for pid in (my_roster.get("reserve") or [])}
-        rostered_ids = {str(pid) for r in rosters for pid in (r.get("players") or [])}
-
+        rosters, league_users, matchups = await asyncio.gather(get_rosters(lid), get_league_users(lid), get_matchups(lid, week))
+        my = next((r for r in rosters if r.get("owner_id") == user_id), None)
+        if not my:
+            return None
+        my_team_name = _team_name(my, league_users, user.get("display_name", ""))
+        my_m = next((m for m in matchups if m.get("roster_id") == my["roster_id"]), None)
+        starters = {str(x) for x in ((my_m or my).get("starters") or [])}
+        taxi = {str(x) for x in (my.get("taxi") or [])}
+        ir = {str(x) for x in (my.get("reserve") or [])}
+        rostered = {str(x) for r in rosters for x in (r.get("players") or [])}
         settings = league.get("settings") or {}
         ir_allowed = _ir_allowed(settings)
         ir_slots = max(int(settings.get("reserve_slots") or 0), sum(1 for x in (league.get("roster_positions") or []) if x == "IR"))
-        ir_open = max(ir_slots - len(ir_ids), 0)
+        ir_open = max(ir_slots - len(ir), 0)
 
-        def season_avg(pid):
-            avg, sd, gp, _ = _season_line(weekly_by_player.get(pid), ss)
-            return (avg, gp)
+        # positions where I'm thin: no more than the starting slots only that position can fill, plus one
+        slots = [x for x in league.get("roster_positions", []) if x not in ("BN", "IR", "TAXI")]
+        have = {}
+        for x in my.get("players") or []:
+            if str(x) in taxi or str(x) in ir:
+                continue
+            pp = (players_db.get(str(x)) or {}).get("position")
+            have[pp] = have.get(pp, 0) + 1
+        need_pos = {pp for pp in lg_pos if have.get(pp, 0) < slots.count(pp) + 1}
 
-        my_bench, ir_moves = [], []
-        for pid in (str(x) for x in (my_roster.get("players") or [])):
-            if pid in starter_ids or pid in taxi_ids or pid in ir_ids:
-                continue                                    # IR slot / taxi don't use a bench spot
+        def card(pid):
+            p = players_db.get(pid) or {}
+            pos = p.get("position")
+            avg, _sd, gp, _ = _season_line(weekly_by_player.get(pid), ss)
+            proj = round(proj_map.get(pid, 0), 1)
+            rank = p.get("search_rank") or 9999999
+            age = p.get("age")
+            tr = trend.get(pid, 0)
+            flags = []
+            if age and age <= YOUNG:
+                flags.append("young")
+            bar = PTS_STAR_QB if pos == "QB" else PTS_STAR
+            if rank <= RANK_STAR or avg >= bar or proj >= bar:
+                flags.append("value")
+            if tr > 0:
+                flags.append("trending")
+            if pos in need_pos:
+                flags.append("need")
+            return {"id": pid, "name": player_name(p) or pid, "position": pos, "team": p.get("team") or "FA", "age": age,
+                    "rank": rank if rank < 9999999 else None, "avg": avg, "gp": gp, "proj": proj, "trending": tr,
+                    "injury_status": p.get("injury_status"), "flags": flags,
+                    "score": _asset_score(pos, rank if rank < 9999999 else None, age, avg, proj, tr)}
+
+        bench, ir_moves = [], []
+        for pid in (str(x) for x in (my.get("players") or [])):
+            if pid in starters or pid in taxi or pid in ir:
+                continue
             p = players_db.get(pid)
             if not p or p.get("position") not in lg_pos:
                 continue
+            c = card(pid)
             inj = (p.get("injury_status") or "").upper()
-            on_bye = is_on_bye(p, byes, week)
-            proj = round(proj_map.get(pid, 0), 1)
-            avg, gp = season_avg(pid)
-            status = "bye" if on_bye else ("injured" if inj in OUT else "active")
-            row = {"id": pid, "name": player_name(p), "position": p.get("position"), "team": p.get("team", ""),
-                   "pts": proj, "avg": avg, "gp": gp, "injury_status": p.get("injury_status"), "status": status}
-            if status == "active":
-                row["compare_pts"], row["basis"] = proj, "this week"
-            elif gp >= 1:
-                row["compare_pts"], row["basis"] = avg, "season avg"
-            else:
-                continue                                    # no games yet and not playing — no fair comparison
-            if status == "injured" and inj in ir_allowed and ir_slots > 0:
-                ir_moves.append({**row, "ir_open": ir_open > 0})
-                continue                                    # stash on IR rather than drop
-            my_bench.append(row)
-
-        # Free agents worth adding: playing this week, not OUT/IR, meaningful projection
-        fa_by_pos = {}
-        for pid, p in players_db.items():
-            pos = p.get("position", "")
-            if pid in rostered_ids or pos not in lg_pos or not p.get("team"):
+            if inj in ir_allowed and ir_slots > 0 and inj in ("IR", "OUT", "PUP", "DOUBTFUL", "SUS", "NA"):
+                ir_moves.append({**c, "ir_open": ir_open > 0})
                 continue
-            if is_on_bye(p, byes, week) or (p.get("injury_status") or "").upper() in OUT:
-                continue
-            pts = proj_map.get(pid, 0)
-            if pts < 3:
-                continue
-            fa_by_pos.setdefault(pos, []).append({"id": pid, "name": player_name(p), "position": pos, "team": p.get("team", ""),
-                                                  "pts": round(pts, 1), "injury_status": p.get("injury_status")})
-        for pos in fa_by_pos:
-            fa_by_pos[pos].sort(key=lambda x: -x["pts"])
+            bench.append(c)
 
-        drops, used_fas = [], set()
-        for bench_p in sorted(my_bench, key=lambda x: x["compare_pts"]):   # weakest first
-            best_fa = next((fa for fa in (fa_by_pos.get(bench_p["position"]) or [])
-                            if fa["id"] not in used_fas and fa["pts"] > bench_p["compare_pts"] + MIN_GAIN), None)
-            if not best_fa:
+        fas = [card(pid) for pid in pool if pid not in rostered and (players_db.get(pid) or {}).get("position") in lg_pos]
+        fas.sort(key=lambda x: -x["score"])
+        picks, used = [], set()
+        for b in sorted(bench, key=lambda x: x["score"]):        # weakest bench spot first
+            if len(picks) >= PER_LEAGUE:
+                break
+            kd = b["position"] in ("K", "DEF")
+            best = next((f for f in fas if f["id"] not in used
+                         and (f["position"] == b["position"] if kd else f["position"] not in ("K", "DEF"))
+                         and f["score"] + (5 if "need" in f["flags"] else 0) >= b["score"] + MIN_EDGE), None)
+            if not best:
                 continue
-            used_fas.add(best_fa["id"])
-            drops.append({"drop": bench_p, "add": best_fa, "gain": round(best_fa["pts"] - bench_p["compare_pts"], 1)})
-        drops.sort(key=lambda x: -x["gain"])
+            used.add(best["id"])
+            picks.append({"drop": b, "add": best, "edge": round(best["score"] - b["score"], 1)})
+        picks.sort(key=lambda x: -x["edge"])
+        _br, in_final = await _playoff_game(league, my["roster_id"], week)
+        return {"order": order, "league_id": lid, "league": league["name"], "avatar": league.get("avatar"), "team": my_team_name,
+                "title_game": in_final, "suggestions": picks, "ir_moves": ir_moves, "bench": len(bench),
+                "ir_slots": ir_slots, "ir_open": ir_open, "optimal": not picks and not ir_moves}
 
-        results.append({
-            "league": league["name"], "team": my_team_name,
-            "drops": drops, "ir_moves": ir_moves, "bench": my_bench,
-            "ir_slots": ir_slots, "ir_open": ir_open,
-            "optimal": not drops and not ir_moves,
-        })
-
-    # results stay in your Sleeper league order
-    return {"week": week, "results": results,
-            "summary": {"leagues": len(results), "with_drops": sum(1 for r in results if r["drops"]),
-                        "drops": sum(len(r["drops"]) for r in results), "ir_moves": sum(len(r["ir_moves"]) for r in results)},
-            "note": "IR-slot and taxi players are skipped. Bench players on bye or injured are compared on their season average "
-                    "per game instead of this week's 0. Injured players the league allows on IR are listed under Move to IR, "
-                    "not as drops. Free agents on bye or OUT/IR are not suggested."}
+    rows = [r for r in await asyncio.gather(*[one(i, lg) for i, lg in enumerate(leagues)]) if r]
+    rows.sort(key=lambda r: r["order"])                      # your Sleeper league order
+    return {"week": week, "results": rows,
+            "summary": {"leagues": len(rows), "with_upgrades": sum(1 for r in rows if r["suggestions"]),
+                        "upgrades": sum(len(r["suggestions"]) for r in rows), "ir_moves": sum(len(r["ir_moves"]) for r in rows)},
+            "note": "Score (0–100ish) = 45% Sleeper rank (their ADP-style ranking) + 40% production in this league's scoring "
+                    "(season average or this week's projection, whichever is higher) + youth (22 or under +15, 24 +10, 26 +4; "
+                    "older RBs 28+, WRs/TEs 30+, QBs 34+ lose points) + trending adds (up to +15). A free agent is suggested when he "
+                    f"beats your weakest bench player by {MIN_EDGE:g}+ (a +5 nudge if you're thin at his position), up to {PER_LEAGUE} per league. "
+                    "Taxi and IR-slot players are never suggested as drops; kickers and defenses only swap for the same position."}
 
 
 # ── WEEK REVIEW ───────────────────────────────────────────────────────────────
